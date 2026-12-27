@@ -92,7 +92,7 @@ textarea{width:100%;font-size:14px;-webkit-user-select:text;user-select:text}
 @media (min-width:600px){#ui{border:0}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 /* 友だち */
-#net{position:absolute;top:calc(var(--top) + 60px);right:8px;width:46px;min-height:30px;height:30px;padding:0;background:rgba(58,49,68,.94);border:2px solid var(--ink);color:var(--ok);font-size:14px}
+#net{position:absolute;top:calc(var(--top) + 112px);right:8px;width:46px;min-height:30px;height:30px;padding:0;background:rgba(58,49,68,.94);border:2px solid var(--ink);color:var(--ok);font-size:14px}
 #wait{position:absolute;left:24px;right:24px;top:40%;background:rgba(43,36,51,.95);border-radius:14px;padding:14px 16px;text-align:center;font-weight:700}
 #wait .btns{flex-direction:column}
 #sheet .body h2{margin:20px 0 4px}
@@ -105,8 +105,8 @@ textarea{width:100%;font-size:14px;-webkit-user-select:text;user-select:text}
 .upg .chip{background:var(--panel)}.upg button{width:100%;margin-top:10px}
 .grid b{font-variant-numeric:tabular-nums}.fullt{color:#b03a22}
 /* 文字で話す */
-#talk{position:absolute;top:calc(var(--top) + 96px);right:8px;width:46px;min-height:46px;height:46px;padding:0;background:rgba(58,49,68,.94);border:2px solid var(--ink);color:var(--text);font-size:14px}
-#talk:active,#net:active{transform:none;margin:0}
+#talk{position:absolute;top:calc(var(--top) + 148px);right:8px;width:46px;min-height:46px;height:46px;padding:0;background:rgba(58,49,68,.94);border:2px solid var(--ink);color:var(--text);font-size:14px}
+#talk:active,#net:active,#atlas:active{transform:none;margin:0}
 #talk .badge{position:absolute;top:-7px;right:-5px;min-width:22px;height:22px;padding:0 4px;border-radius:11px;background:#e5502e;border:2px solid var(--ink);color:#fff;font-size:12px;line-height:18px}
 .toast.talk{pointer-events:auto;max-width:100%;overflow:hidden;overflow-wrap:anywhere;text-align:left;font-weight:400;background:#fff7df;color:var(--ink);border:2px solid var(--ink)}
 .toast.talk b{margin-right:8px}
@@ -120,6 +120,21 @@ textarea{width:100%;font-size:14px;-webkit-user-select:text;user-select:text}
 .say1 .who{font-size:12px;color:var(--dim)}
 .say1 .what{display:inline-block;text-align:left;background:var(--panel2);border-radius:10px;padding:5px 10px;overflow-wrap:anywhere}
 .say1.mine .what{background:#e9ddc7;color:var(--ink)}
-.typing #goal,.typing #menu,.typing #net,.typing #talk,.typing #foot,.typing #chat .head{display:none}
+.typing #goal,.typing #menu,.typing #net,.typing #atlas,.typing #talk,.typing #foot,.typing #chat .head{display:none}
 .typing #chat .say{padding-bottom:8px}
 @media (max-height:480px){.typing #chat .log{display:none}}
+#atlas{position:absolute;top:calc(var(--top) + 60px);right:8px;width:46px;min-height:46px;height:46px;padding:0;background:rgba(58,49,68,.94);border:2px solid var(--ink)}
+#atlas .ic{width:26px;height:26px;vertical-align:-4px}
+#map{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:var(--panel);padding:calc(var(--top) + 4px) 0 calc(var(--bot) + 10px)}
+#map .head{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 8px 16px;flex:none}
+#map h2{margin:0;font-size:18px}
+#map .frame{flex:0 1 auto;min-height:0;display:flex;justify-content:center;padding:0 8px}
+#map canvas{display:block;width:100%;width:min(100%,calc(100dvh - 210px));height:auto;aspect-ratio:1;align-self:flex-start;border:2px solid var(--ink);border-radius:6px}
+#map .keys{display:flex;flex-wrap:wrap;gap:4px 12px;padding:10px 14px 0;font-size:13px;font-weight:700}
+#map .keys i{display:inline-block;width:12px;height:12px;border:2px solid var(--ink);border-radius:3px;margin-right:5px;vertical-align:-1px}
+#map p{margin:8px 14px 0}
+.tabs{display:flex;gap:6px;margin:2px 0 8px}
+.tabs button{flex:1;padding:6px 4px;min-height:46px;white-space:nowrap}
+.vol{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:8px;font-size:14px;font-weight:700}
+.vol .tabs{margin:3px 0}.vol .tabs button{min-height:44px}
+.gauge.wind i{background:#a9d6ea}

@@ -12,11 +12,14 @@ const render_1 = require("app/render.js");
 const party_1 = require("app/party.js");
 const save_1 = require("app/save.js");
 const session_1 = require("app/session.js");
+const sound_1 = require("app/sound.js");
+const atlas_1 = require("app/atlas.js");
 const walker_1 = require("app/walker.js");
 const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
 const $ = (id) => document.getElementById(id);
 const ERAS = ['石器と火', '土器と農業', '銅と青銅', '鉄', '水車と風車', '石炭と蒸気', '鋼・電気・石油', '電子', '核融合発電', '月の工場', '宇宙エレベーター', '太陽を囲む発電所'];
 const time = (ms) => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${Math.max(1, m)}分`; };
+const gi = (id) => data_1.GOALS.findIndex(g => g.id === id);
 const num = (n) => n.toLocaleString('ja-JP');
 const short = (t, n) => { const a = [...t]; return a.length > n ? a.slice(0, n).join('') + '…' : t; };
 class App {
@@ -27,6 +30,8 @@ class App {
         this.r = new render_1.Renderer(this.canvas.getContext('2d', { alpha: false }), this.art, mk);
         this.store = new save_1.LocalStore();
         this.v = { cx: 0, cy: 0, k: 5, w: 0, h: 0, dpr: 1 };
+        this.snd = new sound_1.Sound(save_1.prefs.vol);
+        this.atlas = new atlas_1.Atlas(mk);
         this.fx = [];
         this.hits = new Map();
         this.mark = null;
@@ -52,6 +57,11 @@ class App {
         this.hiddenAt = 0;
         this.lock = null;
         this.topY = 120;
+        this.lineSig = '';
+        this.lineOk = false;
+        // ---- 全体の地図 ----
+        this.mapOn = false;
+        this.mapBox = null;
         // ---- 文字で話す ----
         this.chatOn = false;
         this.unread = 0;
@@ -73,6 +83,8 @@ class App {
         for (const n of ['resize', 'scroll'])
             window.visualViewport?.addEventListener(n, () => this.fit());
         this.input();
+        for (const n of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
+            addEventListener(n, () => this.snd.touch(), true);
         addEventListener('contextmenu', e => e.preventDefault());
         document.addEventListener('gesturestart', e => e.preventDefault());
         document.addEventListener('dblclick', e => e.preventDefault());
@@ -216,6 +228,7 @@ class App {
             this.sim.step(this.s.queue.splice(0));
             this.sim.events = [];
         }
+        this.closeMap();
         this.w = new walker_1.Walker(() => this.sim);
         this.w.x = this.me.x / 100;
         this.w.y = this.me.y / 100;
@@ -235,6 +248,7 @@ class App {
     catch { /* 書けない */ } }
     elsewhere() { this.party?.stop(); this.s.paused = true; this.started = false; this.cover((0, dom_1.h)('h2', {}, 'ほかの画面で開いています'), (0, dom_1.h)('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
     visible(on) {
+        this.snd.hide(!on);
         if (!this.started)
             return;
         const p = this.party;
@@ -304,11 +318,17 @@ class App {
             this.mark = this.tool || !this.started ? null : this.findMark();
             this.hud();
             this.refresh();
+            this.around();
+            if (this.mapOn)
+                this.drawMap();
         }
+        this.snd.tick(dt);
+        if (this.mapOn)
+            return;
         this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.typing ? null : this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, top: this.topY, far: false });
     }
     people() { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party.net.alive(m.slot), tool: m.tool, say: this.saying(m.pid) })) : []; return [...friends, ...this.self()]; }
-    self() { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, say: this.saying(this.s.me), tool: o === data_1.O.tree || (w.swing > 0 && w.last === data_1.O.tree) ? 'axe' : o === data_1.O.boulder || (w.swing > 0 && w.last === data_1.O.boulder) ? 'hammer' : undefined }]; }
+    self() { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, say: this.saying(this.s.me), tool: o === data_1.O.tree || (w.swing > 0 && w.last === data_1.O.tree) ? 'axe' : o >= data_1.O.boulder || (w.swing > 0 && w.last >= data_1.O.boulder && w.last < 100) ? (this.me.tools.pick ? 'pick' : 'hammer') : undefined }]; }
     look(id) { return Math.max(0, Object.keys(this.sim.w.players).indexOf(id)) % 4; }
     sync(force = false) { if (!force && this.now - this.posAt < 5)
         return; this.posAt = this.now; const x = Math.round(this.w.x * 100), y = Math.round(this.w.y * 100); if (this.me && (this.me.x !== x || this.me.y !== y)) {
@@ -319,21 +339,24 @@ class App {
         else
             this.s.send({ k: 'pos', x, y });
     } }
-    hit(i) { this.hits.set(i, 1); this.s.send({ k: 'hit', i }); }
+    hit(i) { this.hits.set(i, 1); const o = this.sim.objAt(i), need = o ? data_1.OBJS[o].tool : undefined; if (!need || this.me.tools[need])
+        this.snd.play(!o ? 'clay' : o === data_1.O.tree ? 'chop' : o >= data_1.O.boulder ? 'rock' : o === data_1.O.vine ? 'grass' : 'pick'); this.s.send({ k: 'hit', i }); }
     event(e) {
         if (e.k === 'goal') {
+            this.snd.play('goal');
             const g = data_1.GOALS[e.g];
             this.toast(g.got, true);
             if (this.tool)
                 this.endTool();
             this.goalSig = '';
             if (g.id === 'big' || e.g === data_1.GOALS.length - 1)
-                this.finish(g.id === 'big');
+                this.finish(g.id);
             return;
         }
         if (e.k === 'done')
             return;
         if (e.k === 'up') {
+            this.snd.play('up');
             const m = this.sim.byId.get(e.id);
             if (m)
                 this.fx.push({ t: 1.4, x: m.x + data_1.BUILDS[m.b].w / 2, y: m.y, text: `レベル${e.lv}`, color: '#ffd75e' });
@@ -342,6 +365,14 @@ class App {
             this.toast(`${e.p === this.s.me ? '' : `${this.sim.w.players[e.p]?.name || '友だち'}さんが`}${data_1.BUILDS[e.b].name}をレベル${e.lv}に強化しました`, e.p === this.s.me);
             return;
         }
+        if (e.k === 'built' || e.k === 'removed' || e.k === 'made') {
+            if (e.p === this.s.me)
+                this.snd.play(e.k === 'built' ? 'build' : e.k === 'made' ? 'craft' : 'remove');
+        }
+        if (e.k === 'no' && e.p === this.s.me)
+            this.snd.play('no', 1, 600);
+        if (e.k === 'moved' && e.p === this.s.me)
+            this.snd.play('put');
         if (e.p !== this.s.me) {
             const n = this.sim.w.players[e.p]?.name || '友だち';
             if (e.k === 'built' && !data_1.LINE.has(e.b))
@@ -437,6 +468,33 @@ class App {
         }
         if (i === 'clay')
             return this.near(j => this.sim.map.terr[j] === data_1.T.clay && !this.sim.grid[j]);
+        if (i === 'charcoal') {
+            const ms = this.sim.w.m.filter(m => m.b === 'pit'), f = ms.find(m => (0, sim_1.total)(m.out)) || ms[0];
+            if (!f)
+                return null;
+            if ((0, sim_1.total)(f.out))
+                return this.spotOf(f);
+            if (this.sim.busy(f))
+                return null;
+            return this.sim.have(this.me, 'log') ? this.spotOf(f) : this.source('log');
+        }
+        const melt = Object.keys(data_1.MELTS).find(k => data_1.MELTS[k].to === i);
+        if (melt) {
+            const c = data_1.MELTS[melt], ms = this.sim.w.m.filter(m => m.r), f = ms.find(m => m.out[i]) || ms.find(m => (m.lv || 1) >= (c.lv || 1) && data_1.BUILDS[m.b].melts.includes(melt));
+            if (!f)
+                return null;
+            if (f.out[i])
+                return this.spotOf(f);
+            if (f.r === melt && this.sim.busy(f))
+                return null;
+            for (const [j, n] of (0, sim_1.costList)(c.cost))
+                if ((f.r === melt ? f.in[j] || 0 : 0) + this.sim.have(this.me, j) < n)
+                    return this.source(j);
+            return this.spotOf(f);
+        }
+        const ore = { cuore: data_1.O.copper, tinore: data_1.O.tin, ironore: data_1.O.iron }[i];
+        if (ore)
+            return this.near(j => this.sim.objAt(j) === ore);
         const o = i === 'log' ? data_1.O.tree : i === 'twig' ? data_1.O.twig : i === 'vine' ? data_1.O.vine : data_1.O.pebble;
         return this.near(j => this.sim.objAt(j) === o || (o === data_1.O.pebble && !!this.me.tools.hammer && this.sim.objAt(j) === data_1.O.boulder));
     }
@@ -451,8 +509,20 @@ class App {
             return this.sim.have(this.me, 'plank') < 3 ? (this.lack({ plank: 3 }) ? this.source('log') : null) : this.spotOf(mach('crusher'));
         if (g.id === 'belt')
             return this.sim.have(this.me, 'plank') < 4 ? (this.lack({ plank: 4 }) ? this.source('log') : null) : this.spotOf(mach('crusher'));
-        if (g.id === 'big' && mach('bigwheel'))
-            return this.spotOf(mach('bigwheel'));
+        const st = this.siteOf(g), own = this.ownOf(g);
+        if (st)
+            return this.spotOf(st);
+        if (own)
+            return own.r || own.b === 'pit' ? this.source(g.count.s.slice(4)) : this.spotOf(own);
+        if (g.id === 'bronze')
+            return this.source('bronze');
+        if (g.id === 'iron') {
+            const f = this.upTarget('iron');
+            if (!f)
+                return this.source('iron');
+            const l = this.lack(s.upgrade(f).cost);
+            return l ? this.source(l) : this.spotOf(f);
+        }
         const t = this.upTarget(g.id);
         if (t) {
             const u = s.upgrade(t), l = this.lack(u.cost);
@@ -472,25 +542,32 @@ class App {
         return null;
     }
     // 強化の目標で、最初にすすめる装置
-    upTarget(goal) { return goal !== 'up' && goal !== 'upstore' ? undefined : this.sim.w.m.find(m => m.b === (goal === 'up' ? 'crusher' : 'store') && (m.lv || 1) === 1); }
+    // 目標の大きな建物の土台と、目標のために置いた装置
+    siteOf(g) { return g.build && data_1.BUILDS[g.build].kind === 'site' ? this.sim.w.m.find(m => m.b === g.build && !m.done) : undefined; }
+    ownOf(g) { if (!g.build || data_1.LINE.has(g.build) || data_1.BUILDS[g.build].kind === 'site' || g.count.s.startsWith('built.'))
+        return undefined; const ms = this.sim.w.m.filter(m => m.b === g.build); return ms.find(m => (0, sim_1.drains)(data_1.BUILDS[m.b]) && !this.sim.net.get(m.id)) || ms[0]; }
+    upTarget(goal) { if (goal === 'iron') {
+        const f = this.sim.w.m.filter(m => m.b === 'furnace');
+        return f.length && f.every(m => (m.lv || 1) === 1) ? f[0] : undefined;
+    } return goal !== 'up' && goal !== 'upstore' ? undefined : this.sim.w.m.find(m => m.b === (goal === 'up' ? 'crusher' : 'store') && (m.lv || 1) === 1); }
     // ---- 部品 ----
     icon(id, cls = '') { const sp = this.art.icons[id]; if (!this.urls[id])
         this.urls[id] = sp.c.toDataURL(); return (0, dom_1.h)('img', { class: 'ic ' + cls, src: this.urls[id], alt: '', draggable: 'false' }); }
-    pic(b) { const n = b === 'bridge' ? 'bridge' : b === 'shaft' ? 'shaft10_0' : this.art.s[b] ? b : b + '0', key = 's:' + n; if (!this.urls[key])
+    pic(b) { const n = b === 'blast' ? 'blaston' : b === 'bridge' ? 'bridge' : b === 'shaft' ? 'shaft10_0' : this.art.s[b] ? b : b + '0', key = 's:' + n; if (!this.urls[key])
         this.urls[key] = this.art.s[n].c.toDataURL(); return (0, dom_1.h)('img', { class: 'ic pic', src: this.urls[key], alt: '', draggable: 'false' }); }
     chips(cost, mult = 1, got, short = false) { return (0, dom_1.h)('div', { class: 'chips' }, ...(0, sim_1.costList)(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return (0, dom_1.h)('span', { class: 'chip ' + (ok ? 'ok' : 'ng'), 'aria-label': `${data_1.ITEMS[i].name} ${v}/${n * mult}` }, this.icon(i), `${short ? '' : data_1.ITEMS[i].name + ' '}${v > 99999 ? '99999+' : v}/${n * mult}`); })); }
     toast(t, gold = false) { const e = (0, dom_1.h)('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3)
         box.firstChild.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
     cover(...kids) { const c = (0, dom_1.h)('div', { class: 'cover' }, (0, dom_1.h)('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
     layout() {
-        this.ui.append((0, dom_1.h)('section', { id: 'goal', hidden: true, onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), (0, dom_1.h)('button', { id: 'menu', hidden: true, 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), (0, dom_1.h)('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), (0, dom_1.h)('button', { id: 'talk', hidden: true, 'aria-label': 'チャット', onclick: () => this.openChat() }), (0, dom_1.h)('div', { id: 'toasts' }), (0, dom_1.h)('div', { id: 'wait', hidden: true }), (0, dom_1.h)('footer', { id: 'foot', hidden: true }, (0, dom_1.h)('div', { id: 'bag', 'aria-label': '持ち物' }), (0, dom_1.h)('nav', { id: 'bar' }, (0, dom_1.h)('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), (0, dom_1.h)('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), (0, dom_1.h)('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))), (0, dom_1.h)('div', { id: 'build', hidden: true }), (0, dom_1.h)('section', { id: 'sheet', hidden: true }), (0, dom_1.h)('section', { id: 'chat', hidden: true, 'aria-label': 'チャット' }));
+        this.ui.append((0, dom_1.h)('section', { id: 'goal', hidden: true, onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), (0, dom_1.h)('button', { id: 'menu', hidden: true, 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), (0, dom_1.h)('button', { id: 'atlas', hidden: true, 'aria-label': '地図', onclick: () => this.openMap() }, this.icon('map')), (0, dom_1.h)('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), (0, dom_1.h)('button', { id: 'talk', hidden: true, 'aria-label': 'チャット', onclick: () => this.openChat() }), (0, dom_1.h)('div', { id: 'toasts' }), (0, dom_1.h)('div', { id: 'wait', hidden: true }), (0, dom_1.h)('footer', { id: 'foot', hidden: true }, (0, dom_1.h)('div', { id: 'bag', 'aria-label': '持ち物' }), (0, dom_1.h)('nav', { id: 'bar' }, (0, dom_1.h)('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), (0, dom_1.h)('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), (0, dom_1.h)('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))), (0, dom_1.h)('div', { id: 'build', hidden: true }), (0, dom_1.h)('section', { id: 'sheet', hidden: true }), (0, dom_1.h)('section', { id: 'chat', hidden: true, 'aria-label': 'チャット' }), (0, dom_1.h)('section', { id: 'map', hidden: true, 'aria-label': '地図' }));
     }
     // ---- 上の帯と持ち物 ----
     hud() {
         const me = this.me, sim = this.sim, g = data_1.GOALS[sim.w.goal], el = $('goal'), cap = sim.cap(me);
         el.hidden = !this.started || !!this.tool;
         $('foot').hidden = !!this.tool || !this.started;
-        $('menu').hidden = !this.started || !!this.tool;
+        $('menu').hidden = $('atlas').hidden = !this.started || !!this.tool;
         this.netHud();
         const bag = (0, sim_1.costList)(me.bag), sig = JSON.stringify([bag, cap]);
         if (sig !== this.bagSig) {
@@ -512,16 +589,29 @@ class App {
             }
             return;
         }
-        const n = Math.min(g.count.n, sim.w.stats[g.count.s] || 0), site = g.id === 'big' ? sim.w.m.find(m => m.b === 'bigwheel') : undefined, ut = this.upTarget(g.id), cost = ut ? sim.upgrade(ut).cost : g.make && !me.tools[g.make] ? data_1.RECIPES[g.make].cost : g.build ? data_1.BUILDS[g.build].cost : null, act = ut ? ['見に行く', () => { this.w.open(ut.id); }] : this.goalAct(g, cost, site);
-        const gs = JSON.stringify([g.id, n, cost && (0, sim_1.costList)(cost).map(([i]) => sim.have(me, i)), site?.in, act && act[0], this.hintOpen]);
+        const n = Math.min(g.count.n, sim.w.stats[g.count.s] || 0), site = this.siteOf(g), own = this.ownOf(g), ut = this.upTarget(g.id), cost = ut ? sim.upgrade(ut).cost : g.make && !me.tools[g.make] ? data_1.RECIPES[g.make].cost : g.build && !own ? data_1.BUILDS[g.build].cost : null, act = own ? this.ownAct(own) : ut ? ['見に行く', () => { this.w.open(ut.id); }] : this.goalAct(g, cost, site);
+        const gs = JSON.stringify([g.id, n, cost && (0, sim_1.costList)(cost).map(([i]) => sim.have(me, i)), site?.in, act && act[0], own?.id, this.hintOpen]);
         if (gs === this.goalSig || this.touching)
             return;
         this.goalSig = gs;
-        el.replaceChildren((0, dom_1.h)('div', { class: 'why' }, g.problem), (0, dom_1.h)('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [(0, dom_1.h)('div', { class: 'hint' }, g.hint)] : []), (0, dom_1.h)('div', { class: 'row' }, site ? this.chips(data_1.BUILDS.bigwheel.needs, 1, i => site.in[i] || 0, true) : cost ? this.chips(cost, 1, undefined, true) : g.count.n > 1 ? (0, dom_1.h)('span', { class: 'n' }, `${n} / ${g.count.n}`) : (0, dom_1.h)('span', {}), act ? (0, dom_1.h)('button', { class: 'go', onclick: (e) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
-        const craft = Object.entries(data_1.RECIPES).some(([k, r]) => r.tool && sim.unlocked(k) && !me.tools[r.tool] && sim.can(me, r.cost)), build = !!g.build && sim.can(me, data_1.BUILDS[g.build].cost) && !site;
+        el.replaceChildren((0, dom_1.h)('div', { class: 'why' }, g.problem), (0, dom_1.h)('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [(0, dom_1.h)('div', { class: 'hint' }, g.hint)] : []), (0, dom_1.h)('div', { class: 'row' }, site ? this.chips(data_1.BUILDS[site.b].needs, 1, i => site.in[i] || 0, true) : cost ? this.chips(cost, 1, undefined, true) : g.count.n > 1 ? (0, dom_1.h)('span', { class: 'n' }, g.count.s === 'auto.air' ? `${Math.floor((100 * n) / g.count.n)}%` : `${n} / ${g.count.n}`) : (0, dom_1.h)('span', {}), act ? (0, dom_1.h)('button', { class: 'go', onclick: (e) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
+        const craft = Object.entries(data_1.RECIPES).some(([k, r]) => r.tool && sim.unlocked(k) && !me.tools[r.tool] && sim.can(me, r.cost)), build = !!g.build && sim.can(me, data_1.BUILDS[g.build].cost) && !site && !own;
         this.topY = el.getBoundingClientRect().bottom + 24;
         this.dot('b-craft', craft);
         this.dot('b-build', build);
+    }
+    // 目標の装置を置いたあとの次の一歩。力が届いていなければ、軸か水車をすすめる
+    ownAct(m) {
+        if ((0, sim_1.drains)(data_1.BUILDS[m.b]) && !this.sim.net.get(m.id)) {
+            const sig = `${this.sim.rev},${m.id},${this.sim.w.tick / 100 | 0}`;
+            if (sig !== this.lineSig) {
+                this.lineSig = sig;
+                this.lineOk = !!(0, path_1.suggestLine)(this.sim, 'shaft', m);
+            }
+            return this.lineOk ? ['軸を引く', () => this.beginTool('shaft', m)] : ['水車を置く', () => this.beginTool('wheel', m)];
+        }
+        return ['見に行く', () => { if (!this.w.open(m.id))
+                this.toast('そこへは歩いて行けません'); }];
     }
     dot(id, on) { const b = $(id), d = b.querySelector('.dot'); if (on && !d)
         b.append((0, dom_1.h)('span', { class: 'dot' })); if (!on && d)
@@ -554,7 +644,7 @@ class App {
         return st ? [`${data_1.RECIPES[st[0]].name}を作る`, () => this.s.send({ k: 'craft', r: st[0], n: st[1] })] : null;
     }
     // ---- 下の一覧 ----
-    openSheet(kind, id) { this.closeChat(); this.sheet = { kind, id, sig: '' }; this.w.stop(); $('sheet').hidden = false; $('sheet').replaceChildren(); this.refresh(true); }
+    openSheet(kind, id) { this.closeChat(); this.closeMap(); this.snd.play('open'); this.sheet = { kind, id, sig: '' }; this.w.stop(); $('sheet').hidden = false; $('sheet').replaceChildren(); this.refresh(true); }
     closeSheet() { this.sheet = null; $('sheet').hidden = true; }
     refresh(force = false) {
         const sh = this.sheet;
@@ -566,7 +656,7 @@ class App {
             return;
         }
         // 設定は、工場の数字が変わっても作り直さない。スクロールが上に戻ってしまうため
-        const sig = JSON.stringify(sh.kind === 'menu' ? ['menu', [save_1.prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party.net.alive(k)])]]] : [sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, m.lv, sim.net.get(m.id), sim.busy(m), m.b === 'belt' ? sim.rev : 0], sim.w.m.filter(x => x.b === 'store').map(x => x.in)]);
+        const sig = JSON.stringify(sh.kind === 'menu' ? ['menu', [save_1.prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party.net.alive(k)])]]] : [sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, m.lv, m.r, m.air !== undefined && m.air > 0, sim.net.get(m.id), sim.busy(m), m.b === 'belt' ? sim.rev : 0], sim.w.m.filter(x => x.b === 'store').map(x => x.in)]);
         if (sig === sh.sig) {
             this.tickSheet(m);
             return;
@@ -582,9 +672,10 @@ class App {
             el.replaceChildren((0, dom_1.h)('div', { class: 'head' }, (0, dom_1.h)('h2', {}, title), (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), next);
         this.tickSheet(m);
     }
-    tickSheet(m) { const g = document.querySelector('#sheet .gauge.live i'); if (g && m) {
+    tickSheet(m) { const wind = document.querySelector('#sheet .gauge.wind i'); if (wind && m)
+        wind.style.width = `${Math.round((100 * m.air) / data_1.AIR_MAX)}%`; const g = document.querySelector('#sheet .gauge.live i'); if (g && m) {
         const d = (0, data_1.defOf)(m);
-        g.style.width = `${Math.round((100 * m.p) / (d.time * (d.kind === 'maker' ? 100 : 1)))}%`;
+        g.style.width = `${Math.round((100 * m.p) / (d.kind === 'smelt' ? data_1.MELTS[m.r].time * 100 : d.time * (d.kind === 'maker' ? 100 : 1)))}%`;
     } }
     craftSheet() {
         const sim = this.sim, me = this.me, list = Object.entries(data_1.RECIPES).filter(([k, r]) => sim.unlocked(k) && !(r.tool && me.tools[r.tool])), tools = Object.keys(me.tools);
@@ -601,7 +692,7 @@ class App {
     techSheet() {
         const g = this.sim.w.goal;
         return ['技術', [(0, dom_1.h)('p', { class: 'dim msg' }, '困りごとを解くと、次の技術が見つかります。'), (0, dom_1.h)('ul', { class: 'chain' }, ...data_1.GOALS.slice(0, g + 1).map((q, i) => (0, dom_1.h)('li', { class: i < g ? 'done' : 'now' }, (0, dom_1.h)('div', { class: 'q' }, q.problem), (0, dom_1.h)('div', { class: 'a' }, i < g ? q.got : q.todo))), ...(g < data_1.GOALS.length - 1 ? [(0, dom_1.h)('li', {}, (0, dom_1.h)('div', { class: 'q' }, `この先に、あと${data_1.GOALS.length - 1 - g}個の困りごと`))] : [])),
-                (0, dom_1.h)('p', { class: 'dim' }, `これからの時代: ${ERAS.map((e, i) => `${i + 1} ${e}`).join('、')}。この試作では、1、2と5の水車までを遊べます。`)]];
+                (0, dom_1.h)('p', { class: 'dim' }, `これからの時代: ${ERAS.map((e, i) => `${i + 1} ${e}`).join('、')}。この試作では、5の水車までを遊べます。水車は、銅と鉄より先に出てきます。`)]];
     }
     // 強化する所。ベルトは、つながっている分をまとめて強化する
     upBlock(m) {
@@ -619,10 +710,29 @@ class App {
         const up = this.upBlock(m), row = (i, label, v) => (0, dom_1.h)('div', { class: 'line' }, this.icon(i), label, (0, dom_1.h)('b', {}, v));
         const net = sim.netInfo.get(m.id), rate = sim.net.get(m.id) || 0;
         if (d.kind === 'burner') {
-            const clay = m.in.clay || 0, out = m.out.brick || 0, hc = sim.have(me, 'clay'), room = sim.room(m, 'clay'), busy = sim.busy(m), st = busy ? '焼いています' : out >= d.capOut ? '焼けたレンガを取り出してください' : clay && !m.fuel ? '燃料がなくて止まっています' : !clay ? '粘土を入れてください' : '';
-            const fuels = Object.keys(data_1.FUEL).filter(i => sim.have(me, i) > 0);
-            return [name, [(0, dom_1.h)('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel ? 'badt' : '') }, st), (0, dom_1.h)('div', { class: 'gauge live' }, (0, dom_1.h)('i', {})), row('clay', '粘土', `${num(clay)} / ${num(d.capIn)}`), row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel + (m.p > 0 ? 1 : 0)}個ぶん`), row('brick', '焼けたレンガ', String(out)),
-                    (0, dom_1.h)('div', { class: 'btns' }, out ? (0, dom_1.h)('button', { class: 'go', 'data-k': 'take', onclick: take('brick', 9999) }, 'レンガを取り出す') : null, (0, dom_1.h)('button', { class: out ? '' : 'go', 'data-k': 'clay', disabled: !hc || room <= 0, onclick: put('clay', 9999) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => (0, dom_1.h)('button', { 'data-k': i, disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5 * [1, 4, 20][lv - 1]) }, `${data_1.ITEMS[i].name}をくべる`)), fuels.length ? null : (0, dom_1.h)('button', { 'data-k': 'none', disabled: true }, '燃料の枝か丸太がありません')), ...up]];
+            const from = d.from || data_1.BAKE.from, to = d.to || data_1.BAKE.to, A = data_1.ITEMS[from].name, Z = data_1.ITEMS[to].name, own = !!d.self, clay = m.in[from] || 0, out = m.out[to] || 0, hc = sim.have(me, from), room = sim.room(m, from), busy = sim.busy(m), st = busy ? '焼いています' : out >= d.capOut ? `焼けた${Z}を取り出してください` : clay && !m.fuel && !own ? '燃料がなくて止まっています' : !clay ? `${A}を入れてください` : '';
+            const fuels = own ? [] : Object.keys(data_1.FUEL).filter(i => sim.have(me, i) > 0);
+            return [name, [(0, dom_1.h)('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel && !own ? 'badt' : '') }, st), (0, dom_1.h)('div', { class: 'gauge live' }, (0, dom_1.h)('i', {})), row(from, A, `${num(clay)} / ${num(d.capIn)}`), own ? null : row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel + (m.p > 0 ? 1 : 0)}個ぶん`), row(to, `焼けた${Z}`, `${num(out)} / ${num(d.capOut)}`),
+                    (0, dom_1.h)('div', { class: 'btns' }, out ? (0, dom_1.h)('button', { class: 'go', 'data-k': 'take', onclick: take(to, 9999) }, `${Z}を取り出す`) : null, (0, dom_1.h)('button', { class: out ? '' : 'go', 'data-k': 'clay', disabled: !hc || room <= 0, onclick: put(from, 9999) }, hc ? `${A}を入れる（${num(Math.min(hc, Math.max(0, room)))}）` : `${A}を持っていません`), ...fuels.map(i => (0, dom_1.h)('button', { 'data-k': i, disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5 * [1, 4, 20][lv - 1]) }, `${data_1.ITEMS[i].name}をくべる`)), fuels.length || own ? null : (0, dom_1.h)('button', { 'data-k': 'none', disabled: true }, '燃料の枝か丸太がありません')), ...up].filter(Boolean)];
+        }
+        if (d.kind === 'smelt') {
+            const c = data_1.MELTS[m.r], cost = (0, sim_1.costList)(c.cost), out = (0, sim_1.total)(m.out), air = m.air || 0, wind = !d.power, busy = sim.busy(m), short = cost.filter(([i, n]) => (m.in[i] || 0) < n), full = out + c.n > d.capOut, list = d.melts.filter(k => data_1.BUILDS[m.b].hide || sim.w.goal >= gi(k));
+            const st = busy ? `${c.name}をとかしています` : full ? `できた${c.name}を取り出してください` : short.length ? `${short.map(([i]) => data_1.ITEMS[i].name).join('と')}が足りません` : wind ? '風がなくて止まっています' : '水車の力が届いていません。木の軸でつなぎます';
+            // 今ある材料で、いっぺんに何回ぶん入れられるか
+            let sets = 1e9;
+            for (const [i, n] of cost)
+                sets = Math.min(sets, Math.floor(((m.in[i] || 0) + sim.have(me, i)) / n), Math.floor(d.capIn / n));
+            const add = cost.map(([i, n]) => [i, Math.max(0, n * sets - (m.in[i] || 0))]).filter(q => q[1] > 0), miss = cost.filter(([i, n]) => (m.in[i] || 0) + sim.have(me, i) < n);
+            return [name, [list.length > 1 ? (0, dom_1.h)('div', { class: 'tabs' }, ...list.map(k => (0, dom_1.h)('button', { 'data-k': 'm-' + k, class: m.r === k ? 'go' : 'quiet', onclick: () => this.s.send({ k: 'set', id: m.id, r: k }) }, this.icon(data_1.MELTS[k].to), data_1.MELTS[k].name))) : null,
+                    (0, dom_1.h)('p', { class: 'msg ' + (busy ? 'good' : 'badt') }, st), (0, dom_1.h)('div', { class: 'gauge live' }, (0, dom_1.h)('i', {})), ...cost.map(([i, n]) => row(i, `${data_1.ITEMS[i].name}　1回に${n}`, `${num(m.in[i] || 0)} / ${num(d.capIn)}`)), row(c.to, `できた${c.name}　1回に${c.n}`, `${num(m.out[c.to] || 0)} / ${num(d.capOut)}`),
+                    ...(wind ? [(0, dom_1.h)('div', { class: 'line' }, this.icon('wind'), '風', (0, dom_1.h)('b', {}, air ? '届いています' : 'ありません')), (0, dom_1.h)('div', { class: 'gauge wind' }, (0, dom_1.h)('i', {}))] : net ? [row('power', '使う力 / 届く力', `${net.use} / ${net.have}`)] : []),
+                    (0, dom_1.h)('div', { class: 'btns' }, wind ? (0, dom_1.h)('button', { 'data-k': 'pump', class: !short.length && !air ? 'go' : '', onclick: () => { this.s.send({ k: 'pump', id: m.id }); this.snd.play('pump', 1, 90); } }, 'ふいごを押す') : null, out ? (0, dom_1.h)('button', { class: 'go', 'data-k': 'take', onclick: () => { for (const [i] of (0, sim_1.costList)(this.sim.byId.get(m.id)?.out || {}))
+                            this.s.send({ k: 'take', id: m.id, item: i, n: 9999 }); } }, '取り出す') : null, (0, dom_1.h)('button', { 'data-k': 'fill', class: short.length && add.length ? 'go' : '', disabled: !add.length, onclick: () => { for (const [i, n] of add)
+                            this.s.send({ k: 'put', id: m.id, item: i, n }); } }, add.length ? `材料を入れる（${num(sets)}回ぶん）` : miss.length ? `${miss.map(([i]) => data_1.ITEMS[i].name).join('と')}がありません` : '材料はいっぱいです')), ...up].filter(Boolean)];
+        }
+        if (d.kind === 'bellows') {
+            const next = sim.around(m).some(([x, y]) => { const n = sim.machineAt(x, y); return !!n && n.air !== undefined && !data_1.BUILDS[n.b].power; });
+            return [name, [(0, dom_1.h)('p', { class: 'msg ' + (next && rate ? 'good' : 'badt') }, !next ? '炉がとなりにありません。炉にくっつけて置き直します' : !rate ? '水車の力が届いていません。木の軸でつなぎます' : rate < 100 ? `力が足りず、${rate}%の速さで風を送っています` : '炉に風を送っています'), net ? row('power', '使う力 / 届く力', `${net.use} / ${net.have}`) : null].filter(Boolean)];
         }
         if (d.kind === 'store') {
             const items = (0, sim_1.costList)(m.in), mine = (0, sim_1.costList)(me.bag), fits = mine.some(([i]) => sim.room(m, i) > 0);
@@ -637,8 +747,8 @@ class App {
                                 this.s.send({ k: 'put', id: m.id, item: i, n }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), ...up]];
         }
         if (d.kind === 'maker') {
-            const out = m.out[d.item] || 0, full = out >= d.capOut, st = !rate ? '水車の力が届いていません。木の軸でつなぎます' : full ? 'いっぱいで止まっています。ベルトで倉庫へ運びます' : rate < 100 ? `力が足りず、${rate}%の速さで動いています` : '動いています';
-            return [name, [(0, dom_1.h)('p', { class: 'msg ' + (rate && !full ? 'good' : 'badt') }, st), (0, dom_1.h)('div', { class: 'gauge live' }, (0, dom_1.h)('i', {})), row(d.item, `できた${data_1.ITEMS[d.item].name}`, `${out} / ${d.capOut}`), row(d.item, '1分に作る数', `${Math.round((600 / d.time) * rate / 100)}個`), net && net.have ? row('power', '使う力 / 届く力', `${net.use} / ${net.have}`) : null, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', disabled: !out, onclick: take(d.item, 9999) }, '取り出す')), ...up].filter(Boolean)];
+            const it = (0, sim_1.itemOf)(m), out = m.out[it] || 0, full = out >= d.capOut, st = !rate ? '水車の力が届いていません。木の軸でつなぎます' : full ? 'いっぱいで止まっています。ベルトで倉庫へ運びます' : rate < 100 ? `力が足りず、${rate}%の速さで動いています` : '動いています';
+            return [name, [(0, dom_1.h)('p', { class: 'msg ' + (rate && !full ? 'good' : 'badt') }, st), (0, dom_1.h)('div', { class: 'gauge live' }, (0, dom_1.h)('i', {})), row(it, `できた${data_1.ITEMS[it].name}`, `${out} / ${d.capOut}`), row(it, '1分に作る数', `${Math.round((600 / d.time) * rate / 100)}個`), net && net.have ? row('power', '使う力 / 届く力', `${net.use} / ${net.have}`) : null, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', disabled: !out, onclick: take(it, 9999) }, '取り出す')), ...up].filter(Boolean)];
         }
         return [name, [(0, dom_1.h)('p', { class: 'msg' }, lv > 1 ? `${d.up[lv - 2].note}${d.power ? 'を出しています' : 'になっています'}。` : `${d.note}。`), net ? row('power', '使う力 / 届く力', `${net.use} / ${net.have}`) : null, net && net.use > net.have && net.have ? (0, dom_1.h)('p', { class: 'badt msg' }, '機械が多くて力が足りません。水車を強化するか、増やしてつなぎます。') : null, ...up].filter(Boolean)];
     }
@@ -659,19 +769,90 @@ class App {
             } this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [(0, dom_1.h)('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
         const p = this.party, friends = p ? [...p.hi].filter(([k]) => p.net.peers.has(k)).map(([k, v]) => { const q = p.net.peers.get(k); return (0, dom_1.h)('div', { class: 'line' }, `${v.name}さん`, (0, dom_1.h)('b', { class: p.net.alive(k) ? 'good' : 'dim' }, p.net.alive(k) ? 'つながっています' : q.away ? '画面を離れています' : 'つなぎ直しています')); }) : [];
         const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
-        return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。右上の「話す」で、文字を送り合えます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
+        return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。右上の「話す」で、文字を送り合えます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), ...this.volBlock(), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
                 ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 10315cca`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.reopen() }, '開き直す（新しい版にする）'))]];
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 112097e6`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.reopen() }, '開き直す（新しい版にする）'))]];
+    }
+    volBlock() {
+        const LV = [['切', 0], ['小', 30], ['中', 60], ['大', 100]], names = [['se', '効果音'], ['env', '機械と川の音'], ['bgm', 'BGM']], box = (0, dom_1.h)('div', { id: 'vols' });
+        const draw = () => box.replaceChildren(...names.map(([k, n]) => (0, dom_1.h)('div', { class: 'vol' }, (0, dom_1.h)('span', {}, n), (0, dom_1.h)('div', { class: 'tabs' }, ...LV.map(([t, v]) => (0, dom_1.h)('button', { 'data-k': k + v, class: this.snd.vol[k] === v ? 'go' : 'quiet', 'aria-label': `${n} ${t}`, onclick: () => { const q = { ...this.snd.vol, [k]: v }; save_1.prefs.vol = q; this.snd.set(q); draw(); if (k === 'se')
+                this.snd.play('put'); } }, t))))));
+        draw();
+        return [(0, dom_1.h)('h2', {}, '音'), box, (0, dom_1.h)('p', { class: 'dim' }, 'スマホを消音にしていると、鳴らないことがあります。')];
     }
     confirm(title, text, yes, f) { const c = this.cover((0, dom_1.h)('h2', {}, title), (0, dom_1.h)('p', {}, text), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
     showAway() { const a = this.s.awayInfo; if (!a)
         return; this.s.awayInfo = null; this.goalSig = ''; const c = this.cover((0, dom_1.h)('h2', {}, '留守の間にできた物'), (0, dom_1.h)('p', {}, `${time(a.ms)}ぶん、機械が働きました。${a.capped ? '（進むのは8時間までです）' : ''}`), (0, dom_1.h)('div', { class: 'chips' }, ...a.gain.map(([i, n]) => (0, dom_1.h)('span', { class: 'chip ok' }, this.icon(i), `${data_1.ITEMS[i].name} +${num(n)}`))), a.full ? (0, dom_1.h)('p', { class: 'dim' }, '途中で倉庫がいっぱいになった物があります。倉庫を触って強化すると、もっとたまります。') : null, a.noFuel ? (0, dom_1.h)('p', { class: 'dim' }, 'かまどは燃料が切れて止まっています。') : null, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => c.remove() }, '続ける'))); }
-    finish(big) {
-        const st = this.sim.w.stats, c = this.cover((0, dom_1.h)('h2', {}, big ? '大水車が回り始めました！' : '大きな工場になりました！'), (0, dom_1.h)('p', {}, big ? '何も持っていなかった所から、川の力で動く工場ができました。次は、装置を触って強化できます。' : '今の試作の目標は、これで全部です。'), (0, dom_1.h)('div', { class: 'chips' }, (0, dom_1.h)('span', { class: 'chip' }, `遊んだ時間 ${time(this.sim.w.play * 100)}`), (0, dom_1.h)('span', { class: 'chip' }, this.icon('stone'), `機械が割った石 ${num(st['auto.stone'] || 0)}`)), (0, dom_1.h)('p', { class: 'dim' }, big ? '大水車には、機械を10台つなげます。' : 'このまま工場を広げて遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => c.remove() }, '続けて遊ぶ')));
+    finish(id) {
+        const big = id === 'big';
+        const st = this.sim.w.stats, c = this.cover((0, dom_1.h)('h2', {}, big ? '大水車が回り始めました！' : '大きな製鉄炉に火が入りました！'), (0, dom_1.h)('p', {}, big ? '何も持っていなかった所から、川の力で動く工場ができました。次は、装置を触って強化できます。' : '石ころを拾う所から始めて、鉄をたくさん作れる工場になりました。今の試作の目標は、これで全部です。'), (0, dom_1.h)('div', { class: 'chips' }, (0, dom_1.h)('span', { class: 'chip' }, `遊んだ時間 ${time(this.sim.w.play * 100)}`), (0, dom_1.h)('span', { class: 'chip' }, this.icon('stone'), `機械が割った石 ${num(st['auto.stone'] || 0)}`), big ? null : (0, dom_1.h)('span', { class: 'chip' }, this.icon('iron'), `作った鉄 ${num(st['got.iron'] || 0)}`)), (0, dom_1.h)('p', { class: 'dim' }, big ? '大水車には、機械を10台つなげます。' : '木の軸で水車の力を届け、鉄鉱石と木炭を入れると動きます。このまま工場を広げて遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => c.remove() }, '続けて遊ぶ')));
     }
     openMachine(id) { const m = this.sim.byId.get(id); if (!m)
         return; if (m.b === 'shaft' || m.b === 'bridge')
         return; this.openSheet('machine', id); }
+    openMap() {
+        this.closeSheet();
+        this.closeChat();
+        this.w.stop();
+        this.stick = null;
+        this.mapOn = true;
+        this.snd.play('open');
+        const el = $('map'), c = mk(this.atlas.size, this.atlas.size);
+        this.mapBox = c;
+        c.className = 'atlas';
+        c.addEventListener('click', e => { const r = c.getBoundingClientRect(); this.goTo(Math.floor(((e.clientX - r.left) / r.width) * map_1.W), Math.floor(((e.clientY - r.top) / r.height) * map_1.H)); });
+        const key = (color, t) => (0, dom_1.h)('span', {}, (0, dom_1.h)('i', { style: `background:${color}` }), t), C = this.atlas.key;
+        el.replaceChildren((0, dom_1.h)('div', { class: 'head' }, (0, dom_1.h)('h2', {}, '地図'), (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), (0, dom_1.h)('div', { class: 'frame' }, c), (0, dom_1.h)('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, this.mark ? key(C.goal, '次に行く所') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.rock, '石'), key(C.clay, '粘土')), (0, dom_1.h)('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
+        el.hidden = false;
+        this.drawMap();
+    }
+    closeMap() { if (!this.mapOn)
+        return; this.mapOn = false; this.mapBox = null; $('map').hidden = true; $('map').replaceChildren(); }
+    drawMap() { if (this.mapBox)
+        this.atlas.draw(this.mapBox.getContext('2d'), this.sim, this.people(), this.mark); }
+    goTo(x, y) { const p = this.w.route((a, b) => Math.hypot(a - x, b - y) < 1) || this.w.route((a, b) => Math.hypot(a - x, b - y) < 4); this.closeMap(); if (!p) {
+        this.toast('そこへは歩いて行けません');
+        return;
+    } this.w.stop(); this.w.path = p; this.w.act = { t: 'go' }; }
+    // まわりの音。近い物ほど大きい
+    around() {
+        const out = {};
+        if (!this.started || this.s.paused || !this.snd.on || !this.snd.vol.env) {
+            this.snd.around(out);
+            return;
+        }
+        const s = this.sim, x0 = this.w.x, y0 = this.w.y, R = 11;
+        const add = (k, d, v) => { const q = d < R ? v * (1 - d / R) ** 1.6 : 0; out[k] = 1 - (1 - (out[k] || 0)) * (1 - q); };
+        for (const m of s.w.m) {
+            if (Math.abs(m.x - x0) > R + 3 || Math.abs(m.y - y0) > R + 3)
+                continue;
+            const d = data_1.BUILDS[m.b];
+            if (d.w < 2 && m.b !== 'fire')
+                continue;
+            const l = Math.max(0, Math.hypot(m.x + d.w / 2 - x0, m.y + d.h / 2 - y0) - 1.5);
+            if (d.kind === 'source' || (d.kind === 'site' && m.done))
+                add('wheel', l, .55);
+            else if (d.kind === 'maker') {
+                if (s.busy(m))
+                    add(m.b === 'logger' ? 'saw' : 'crusher', l, m.b === 'digger' ? .25 : .45);
+            }
+            else if (d.kind === 'burner' || d.kind === 'smelt') {
+                if (s.busy(m))
+                    add('fire', l, m.b === 'fire' ? .35 : .5);
+            }
+            else if (d.kind === 'bellows' && s.net.get(m.id))
+                add('bellows', l, .4);
+        }
+        let wd = 99;
+        const cx = Math.floor(x0), cy = Math.floor(y0);
+        for (let y = cy - 9; y <= cy + 9; y++)
+            for (let x = cx - 9; x <= cx + 9; x++)
+                if ((0, map_1.inMap)(x, y) && (s.map.terr[(0, map_1.at)(x, y)] === data_1.T.water || s.map.terr[(0, map_1.at)(x, y)] === data_1.T.shallow))
+                    wd = Math.min(wd, Math.hypot(x + .5 - x0, y + .5 - y0));
+        if (wd < 99)
+            add('river', wd, .6);
+        this.snd.around(out);
+    }
     saying(pid) { const q = this.says.get(pid); if (!q)
         return undefined; if (q.until < this.now) {
         this.says.delete(pid);
@@ -679,8 +860,11 @@ class App {
     } return q.s; }
     bubble(l) { this.says.set(l.by, { s: short(l.s, 14), until: this.now + 6 }); }
     heard(l, old) {
-        if (!old)
+        if (!old) {
             this.bubble(l);
+            if (l.by !== this.s.me)
+                this.snd.play('talk');
+        }
         if (this.chatOn) {
             if (old)
                 this.fillChat();
@@ -708,6 +892,7 @@ class App {
         if (!this.party || this.chatOn)
             return;
         this.closeSheet();
+        this.closeMap();
         this.w.stop();
         this.stick = null;
         this.chatOn = true;
@@ -773,8 +958,9 @@ class App {
         this.camY = (innerHeight / 2 - (y0 + Math.max(y1, y0 + 40)) / 2) * this.v.dpr;
     }
     // ---- 建てる ----
-    beginTool(b) {
+    beginTool(b, by) {
         this.closeSheet();
+        this.closeMap();
         this.closeChat();
         this.w.stop();
         this.stick = null;
@@ -787,7 +973,7 @@ class App {
             g.erase = new Set();
         this.tool = { b, ghost: g, undo: [] };
         if (!line) {
-            const s = (0, path_1.suggestSpot)(this.sim, b, this.w.x, this.w.y);
+            const s = (0, path_1.suggestSpot)(this.sim, b, by ? by.x + 1 : this.w.x, by ? by.y + 1 : this.w.y);
             if (s) {
                 this.setGhost(s[0], s[1]);
                 this.v.cx = s[0] + data_1.BUILDS[b].w / 2;
@@ -796,7 +982,7 @@ class App {
             }
         }
         else if (b !== 'erase') {
-            const p = (0, path_1.suggestLine)(this.sim, b);
+            const p = (0, path_1.suggestLine)(this.sim, b, b === 'shaft' ? by : undefined);
             if (p) {
                 g.path = p;
                 this.tool.sug = true;
@@ -844,7 +1030,10 @@ class App {
                 cost = this.chips(d.cost);
                 ok = !why && can;
                 good = ok;
-                msg = why || (!can ? '材料が足りません' : t.sug ? 'おすすめの場所です。ほかの場所を触ると動かせます' : '「決定」を押すと置きます');
+                const ore = !why && d.on === 'ore' ? data_1.ORE[sim.map.terr[(0, map_1.at)(g.x, g.y)]] : null, lone = !why && d.kind === 'bellows' && !sim.around({ id: 0, b: t.b, x: g.x, y: g.y, d: 0 }).some(([x, y]) => sim.machineAt(x, y)?.b === 'furnace');
+                if (lone)
+                    good = false;
+                msg = why || (!can ? '材料が足りません' : lone ? '炉のとなりに置かないと、風が届きません' : ore ? `ここでは${data_1.ITEMS[ore].name}が掘れます` : t.sug ? 'おすすめの場所です。ほかの場所を触ると動かせます' : '「決定」を押すと置きます');
                 run = () => this.s.send({ k: 'build', b: t.b, x: g.x, y: g.y });
             }
         }
@@ -1125,7 +1314,7 @@ class App {
 const app = new App();
 app.start();
 if (new URLSearchParams(location.search).has('debug'))
-    Object.assign(window, { app: Object.assign(app, { data: { GOALS: data_1.GOALS, BUILDS: data_1.BUILDS, RECIPES: data_1.RECIPES, O: data_1.O } }) });
+    Object.assign(window, { app: Object.assign(app, { data: { GOALS: data_1.GOALS, BUILDS: data_1.BUILDS, RECIPES: data_1.RECIPES, O: data_1.O, MELTS: data_1.MELTS, defOf: data_1.defOf } }) });
 
 },
 "core/config.js"(require,exports){"use strict";
@@ -1138,12 +1327,12 @@ exports.KEY = 'g2d';
 exports.TPS = 10; // 世界は1秒に10回進む
 exports.AWAY_MAX_MS = 8 * 3600 * 1000; // 留守の間に進む上限
 // 世界の計算の決まりを変えたら増やす。番号が違う人どうしは、同じ世界を一緒に進めない
-exports.RULES = 2;
+exports.RULES = 3;
 
 },
 "core/data.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GOALS = exports.LINE = exports.defOf = exports.BUILDS = exports.BAKE = exports.FUEL = exports.RECIPES = exports.BAG_BASKET = exports.BAG = exports.OBJS = exports.O = exports.T = exports.TOOLS = exports.ITEM_IDS = exports.ITEMS = void 0;
+exports.GOALS = exports.LINE = exports.defOf = exports.BUILDS = exports.BAKE = exports.MELTS = exports.AIR_PUMP = exports.AIR_MAX = exports.FUEL = exports.RECIPES = exports.BAG_CART = exports.BAG_BASKET = exports.BAG = exports.OBJS = exports.O = exports.ORE = exports.T = exports.TOOLS = exports.ITEM_IDS = exports.ITEMS = void 0;
 exports.ITEMS = {
     stone: { name: '石', from: '足もとの石ころ、岩場' },
     twig: { name: '枝', from: '地面に落ちている' },
@@ -1154,20 +1343,31 @@ exports.ITEMS = {
     gear: { name: '木の歯車', from: '板から作る' },
     clay: { name: '粘土', from: '川岸の赤茶色の地面' },
     brick: { name: 'レンガ', from: '粘土を焼く' },
+    charcoal: { name: '木炭', from: '丸太を炭焼きがまで焼く' },
+    cuore: { name: '銅鉱石', from: '緑色の岩場' },
+    tinore: { name: 'すず鉱石', from: '白い岩場' },
+    copper: { name: '銅', from: '銅鉱石をとかす' },
+    bronze: { name: '青銅', from: '銅とすずをとかして混ぜる' },
+    ironore: { name: '鉄鉱石', from: '赤い岩場' },
+    iron: { name: '鉄', from: '鉄鉱石をとかす' },
 };
 exports.ITEM_IDS = Object.keys(exports.ITEMS);
-exports.TOOLS = { axe: { name: '石おの' }, hammer: { name: '石づち' }, basket: { name: '背負いかご' } };
+exports.TOOLS = { axe: { name: '石おの' }, hammer: { name: '石づち' }, basket: { name: '背負いかご' }, pick: { name: '青銅のつるはし' }, cart: { name: '手おし車' } };
 // 地面
-exports.T = { grass: 0, water: 1, shallow: 2, sand: 3, clay: 4, rock: 5 };
-exports.O = { none: 0, pebble: 1, twig: 2, vine: 3, tree: 4, boulder: 5 };
+exports.T = { grass: 0, water: 1, shallow: 2, sand: 3, clay: 4, rock: 5, copper: 6, tin: 7, iron: 8 };
+exports.ORE = { 6: 'cuore', 7: 'tinore', 8: 'ironore' }; // 鉱石の地面で、ほり機が掘る物
+exports.O = { none: 0, pebble: 1, twig: 2, vine: 3, tree: 4, boulder: 5, copper: 6, tin: 7, iron: 8 };
 exports.OBJS = {
     1: { name: '石ころ', hits: 1, give: { stone: 1 }, regrow: 900 },
     2: { name: '枝', hits: 1, give: { twig: 1 }, regrow: 900 },
     3: { name: '草むら', hits: 1, give: { vine: 1 }, regrow: 900 },
     4: { name: '木', hits: 4, give: { log: 3, twig: 1 }, tool: 'axe', regrow: 3000, solid: true, need: '素手では切れません。石おのが必要です' },
     5: { name: '大きな岩', hits: 3, give: { stone: 4 }, tool: 'hammer', regrow: 1800, solid: true, need: '素手では割れません。石づちが必要です' },
+    6: { name: '銅の岩', hits: 3, give: { cuore: 2 }, tool: 'hammer', regrow: 1800, solid: true, need: '素手では割れません。石づちが必要です' },
+    7: { name: 'すずの岩', hits: 3, give: { tinore: 2 }, tool: 'hammer', regrow: 1800, solid: true, need: '素手では割れません。石づちが必要です' },
+    8: { name: '鉄の岩', hits: 3, give: { ironore: 2 }, tool: 'pick', regrow: 1800, solid: true, need: '石づちでは割れません。青銅のつるはしが必要です' },
 };
-exports.BAG = 20, exports.BAG_BASKET = 50;
+exports.BAG = 20, exports.BAG_BASKET = 50, exports.BAG_CART = 300;
 exports.RECIPES = {
     flake: { name: '石のかけら', cost: { stone: 1 }, item: 'flake', n: 1, note: '石どうしをぶつけて割る' },
     axe: { name: '石おの', cost: { flake: 2, twig: 2, vine: 2 }, tool: 'axe', note: '木を切れるようになる' },
@@ -1175,8 +1375,16 @@ exports.RECIPES = {
     basket: { name: '背負いかご', cost: { vine: 10, twig: 6 }, tool: 'basket', note: '1種類につき50個まで持てるようになる' },
     plank: { name: '板', cost: { log: 1 }, item: 'plank', n: 2, note: '丸太を割って平らにする' },
     gear: { name: '木の歯車', cost: { plank: 2 }, item: 'gear', n: 1, note: '力を伝える部品' },
+    pick: { name: '青銅のつるはし', cost: { bronze: 8, plank: 4 }, tool: 'pick', note: '鉄の岩を割れて、どの岩も1回で割れるようになる' },
+    cart: { name: '手おし車', cost: { bronze: 6, plank: 30, gear: 8 }, tool: 'cart', note: '1種類につき300個まで持てるようになる' },
 };
-exports.FUEL = { twig: 1, log: 5 };
+exports.FUEL = { twig: 1, log: 5, charcoal: 10 };
+exports.AIR_MAX = 600, exports.AIR_PUMP = 50; // 炉に送った風。手で1回押すと5秒ぶん
+exports.MELTS = {
+    copper: { name: '銅', cost: { cuore: 2, charcoal: 1 }, to: 'copper', n: 2, time: 60 },
+    bronze: { name: '青銅', cost: { copper: 3, tinore: 1, charcoal: 1 }, to: 'bronze', n: 4, time: 80 },
+    iron: { name: '鉄', cost: { ironore: 2, charcoal: 2 }, to: 'iron', n: 2, time: 80, lv: 2 },
+};
 exports.BAKE = { from: 'clay', to: 'brick' };
 exports.BUILDS = {
     fire: { name: 'たき火', kind: 'burner', w: 1, h: 1, cost: { stone: 4, twig: 4 }, time: 70, capIn: 2, capOut: 2, fuelCap: 4, note: '粘土を焼ける。一度に2つまで' },
@@ -1197,6 +1405,19 @@ exports.BUILDS = {
     bigwheel: { name: '大水車', kind: 'site', w: 3, h: 3, on: 'water', power: 10, cost: { log: 4 }, needs: { stone: 200, plank: 40, brick: 40, gear: 10 }, up: [{ cost: { stone: 1000, plank: 80, gear: 30, brick: 80 }, set: { power: 20 }, note: '機械20台分の力' }, { cost: { stone: 6000, plank: 200, gear: 80, brick: 250 }, set: { power: 40 }, note: '機械40台分の力' }],
         note: '材料をみんなで運び込んで完成させる。機械10台分の力を出す' },
 };
+Object.assign(exports.BUILDS, {
+    pit: { name: '炭焼きがま', kind: 'burner', w: 2, h: 2, cost: { stone: 60, clay: 20, brick: 20 }, from: 'log', to: 'charcoal', self: true, time: 30, capIn: 50, capOut: 50, up: [{ cost: { stone: 300, brick: 60, bronze: 6 }, set: { time: 15, capIn: 500, capOut: 500 }, note: '焼く速さが2倍' }, { cost: { stone: 1200, brick: 150, iron: 12 }, set: { time: 15, batch: 2, capIn: 3000, capOut: 3000 }, note: '焼く速さが4倍' }],
+        note: '丸太を入れると、燃料なしで木炭になる' },
+    furnace: { name: '炉', kind: 'smelt', w: 2, h: 2, cost: { stone: 100, brick: 40, clay: 20 }, melts: ['copper', 'bronze', 'iron'], speed: 1, capIn: 60, capOut: 40, up: [{ cost: { stone: 300, brick: 60, bronze: 20 }, set: { speed: 2, capIn: 600, capOut: 400 }, note: 'とかす速さが2倍になり、鉄もとかせる' }, { cost: { stone: 1200, brick: 150, iron: 24 }, set: { speed: 4, capIn: 4000, capOut: 3000 }, note: 'とかす速さが4倍' }],
+        note: '木炭と風の力で、鉱石をとかす。風は、ふいごで送る' },
+    bellows: { name: '水車ふいご', kind: 'bellows', w: 2, h: 2, power: 1, cost: { plank: 20, gear: 6, copper: 4 }, note: '炉のとなりに置く。水車の力が届くと、風を送り続ける' },
+    miner: { name: '鉱石ほり機', kind: 'maker', w: 2, h: 2, on: 'ore', power: 2, time: 30, capOut: 20, cost: { plank: 20, gear: 8, bronze: 8 }, up: [{ cost: { stone: 300, gear: 8, bronze: 12 }, set: { time: 15, capOut: 80 }, note: '掘る速さが2倍' }, { cost: { stone: 1200, gear: 20, iron: 12 }, set: { time: 7.5, capOut: 320 }, note: '掘る速さが4倍' }],
+        note: '銅、すず、鉄の岩場に置く。力が届くと、その鉱石を掘り続ける' },
+    logger: { name: '水車のこぎり', kind: 'maker', w: 2, h: 2, on: 'wood', power: 2, item: 'log', time: 30, capOut: 20, cost: { plank: 24, gear: 8, bronze: 8 }, up: [{ cost: { stone: 300, gear: 8, bronze: 12 }, set: { time: 15, capOut: 80 }, note: '切る速さが2倍' }, { cost: { stone: 1200, gear: 20, iron: 12 }, set: { time: 7.5, capOut: 320 }, note: '切る速さが4倍' }],
+        note: '森の中に置く。力が届くと、丸太を切り出し続ける' },
+    blast: { name: '大きな製鉄炉', kind: 'site', w: 3, h: 3, cost: { stone: 100 }, needs: { stone: 2000, brick: 200, bronze: 40, iron: 40 }, into: 'blaston', note: '材料をみんなで運び込んで完成させる。炉8台分の速さで鉄を作る' },
+    blaston: { name: '大きな製鉄炉', kind: 'smelt', w: 3, h: 3, hide: true, power: 4, cost: { stone: 100 }, needs: { stone: 2000, brick: 200, bronze: 40, iron: 40 }, melts: ['iron'], speed: 8, capIn: 8000, capOut: 8000, note: '水車の力で風を送り、炉8台分の速さで鉄を作る' },
+});
 // レベルごとの数字を先に作っておく
 const EFF = {};
 for (const [k, d] of Object.entries(exports.BUILDS)) {
@@ -1226,68 +1447,100 @@ exports.GOALS = [
     { id: 'up', problem: '材料はたまるのに、機械はまだゆっくり。', todo: '装置を1つ強化する', hint: '石割り機や倉庫を触って「強化する」を押します。', count: { s: 'up.any', n: 1 }, got: '装置が強くなった' },
     { id: 'upstore', problem: '機械が速くなると、倉庫がすぐいっぱいになる。', todo: '倉庫をレベル2にする', hint: '倉庫を触って「強化する」を押します。1種類につき5万個まで入ります。', count: { s: 'up.store', n: 1 }, got: '留守の間の分も、しまえるようになった' },
     { id: 'lv3', problem: 'もっと速く、もっとたくさん作りたい。', todo: 'レベル3の装置を3つ作る', hint: '機械を速くしたら、ベルトも触って強化すると、運ぶ所でつまりません。', count: { s: 'up.lv3', n: 3 }, got: '大きな工場になった！' },
+    { id: 'cuore', problem: '木と石の機械は、これ以上強くならない。', todo: '緑色の岩から、銅鉱石を10個集める', hint: '世界が広がりました。右上の「地図」に、鉱石の場所が出ています。', count: { s: 'got.cuore', n: 10 }, mark: { obj: 6 }, got: '緑色の石を手に入れた' },
+    { id: 'charcoal', problem: 'まきの火では、この石はとけない。', todo: '炭焼きがまを作り、木炭を8個焼く', hint: '丸太をむし焼きにした木炭は、まきよりずっと熱く燃えます。', count: { s: 'got.charcoal', n: 8 }, build: 'pit', unlock: ['pit'], got: 'もっと熱い火を手に入れた' },
+    { id: 'copper', problem: '木炭の火でも、まだ少し足りない。風を送れば……。', todo: '炉を作り、銅を6個とかす', hint: '炉に銅鉱石と木炭を入れ、「ふいごを押す」で風を送ります。', count: { s: 'got.copper', n: 6 }, build: 'furnace', unlock: ['furnace'], got: '初めての金属、銅ができた！' },
+    { id: 'tinore', problem: '銅の道具は、やわらかくてすぐ曲がる。', todo: '白い岩から、すず鉱石を6個集める', hint: '白い岩場は、大きな川の向こうにあります。浅瀬か橋で渡れます。', count: { s: 'got.tinore', n: 6 }, mark: { obj: 7 }, got: 'まぜる金属が見つかった' },
+    { id: 'bronze', problem: '銅にすずを少し混ぜると、かたくなるらしい。', todo: '炉で青銅を12個作る', hint: '炉を触って「青銅」を選び、銅、すず鉱石、木炭を入れます。', count: { s: 'got.bronze', n: 12 }, got: 'かたくて曲がらない、青銅ができた！' },
+    { id: 'bellows', problem: 'ふいごを押し続けて、腕が動かない。でも、川は休まず流れている。', todo: '炉のとなりに水車ふいごを置き、水車の力を届ける', hint: '炉にくっつけて置き、水車から木の軸でつなぎます。', count: { s: 'auto.air', n: 300 }, build: 'bellows', unlock: ['bellows'], got: '水車が、休まず風を送り始めた' },
+    { id: 'pick', problem: '赤い岩は、石づちでは傷もつかない。', todo: '青銅のつるはしを作る', hint: '炉で作った青銅を使います。手おし車も作れるようになりました。', count: { s: 'made.pick', n: 1 }, make: 'pick', unlock: ['pick', 'cart'], got: 'どんな岩も割れるようになった' },
+    { id: 'miner', problem: '鉱石を取りに行くたびに、工場から離れてしまう。', todo: '鉱石ほり機を置き、鉱石を20個掘る', hint: '鉱石の岩場に置き、近くの小川に水車を置いて、軸でつなぎます。', count: { s: 'auto.ore', n: 20 }, build: 'miner', unlock: ['miner'], got: '機械が鉱石を掘り始めた' },
+    { id: 'logger', problem: '木炭を焼く丸太が、いくらあっても足りない。', todo: '水車のこぎりを置き、丸太を20本切る', hint: '木が多い森の中で、水車の力が届く所に置きます。', count: { s: 'auto.log', n: 20 }, build: 'logger', unlock: ['logger'], got: '木も機械が切ってくれるようになった' },
+    { id: 'iron', problem: 'すずは少ししか取れず、青銅をたくさん作れない。', todo: '炉をレベル2に強化し、鉄を10個作る', hint: '赤い岩場の鉄鉱石は、強い炉でだけとけます。炉を触って強化し、「鉄」を選びます。', count: { s: 'got.iron', n: 10 }, got: '鉄を手に入れた！' },
+    { id: 'blast', problem: '小さな炉では、鉄が少しずつしかできない。', todo: '大きな製鉄炉を完成させる', hint: '土台を置き、材料を運び込みます。機械を強化しながら集めましょう。', count: { s: 'done.blast', n: 1 }, build: 'blast', unlock: ['blast'], got: '大きな製鉄炉に火が入った！' },
 ];
 
 },
 "core/map.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SPAWN = exports.inMap = exports.at = exports.H = exports.W = void 0;
+exports.SPAWN = exports.inMap = exports.at = exports.OFF = exports.OLD = exports.H = exports.W = void 0;
 exports.hash = hash;
 exports.makeMap = makeMap;
 // 地図を種の番号から作る。どの端末でも同じ結果になるように、整数だけで計算する
 const data_1 = require("core/data.js");
-exports.W = 64, exports.H = 64;
+exports.W = 128, exports.H = 128;
+// 前の版の地図(64×64)は、新しい地図の真ん中にそのまま入れる。OFF は、そのずれ
+exports.OLD = 64, exports.OFF = 32;
 const at = (x, y) => y * exports.W + x;
 exports.at = at;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < exports.W && y < exports.H;
 exports.inMap = inMap;
-exports.SPAWN = { x: 27, y: 31 };
+exports.SPAWN = { x: 27 + exports.OFF, y: 31 + exports.OFF };
 function hash(a, b, c) {
     let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x7f4a7c15, 0xc2b2ae35) ^ Math.imul(c + 0x165667b1, 0x27d4eb2f);
     h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
     h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
     return (h ^ (h >>> 15)) >>> 0;
 }
+// この中の x、y は、前の版の地図の座標。-32から95まである。
+// 0から63の中は、前の版と同じ順番と同じ数字で作るので、地形も石も木も変わらない
 function makeMap(seed) {
-    const terr = new Uint8Array(exports.W * exports.H), obj = new Uint8Array(exports.W * exports.H);
+    const terr = new Uint8Array(exports.W * exports.H), obj = new Uint8Array(exports.W * exports.H), A = -exports.OFF, B = exports.OLD + exports.OFF, i0 = (x, y) => (0, exports.at)(x + exports.OFF, y + exports.OFF), inside = (x, y) => (0, exports.inMap)(x + exports.OFF, y + exports.OFF);
     const r = (x, y, k, n) => hash(seed + k * 7919, x, y) % n;
     // 川。上から下へ、少しずつ曲がる。始まりの場所の近くではまっすぐ
-    const left = [];
+    const left = {};
     let cx = 34;
-    for (let y = 31; y >= 0; y--) {
+    const bend = (y) => { const out = y < 0 || y >= exports.OLD; cx = Math.max(out ? 26 : 30, Math.min(out ? 46 : 40, cx + r(0, y, 1, 3) - 1)); };
+    for (let y = 31; y >= A; y--) {
         if (y < 21 && y % 2 === 0)
-            cx = Math.max(30, Math.min(40, cx + r(0, y, 1, 3) - 1));
+            bend(y);
         left[y] = cx;
     }
     cx = 34;
-    for (let y = 32; y < exports.H; y++) {
+    for (let y = 32; y < B; y++) {
         if (y > 41 && y % 2 === 0)
-            cx = Math.max(30, Math.min(40, cx + r(0, y, 1, 3) - 1));
+            bend(y);
         left[y] = cx;
     }
     const RW = 6;
-    for (let y = 0; y < exports.H; y++) {
+    for (let y = A; y < B; y++) {
         for (let x = left[y]; x < left[y] + RW; x++)
-            terr[(0, exports.at)(x, y)] = data_1.T.water;
+            terr[i0(x, y)] = data_1.T.water;
         for (const x of [left[y] - 1, left[y] + RW])
-            terr[(0, exports.at)(x, y)] = data_1.T.sand;
+            terr[i0(x, y)] = data_1.T.sand;
         if (r(1, y, 2, 3) === 0)
-            terr[(0, exports.at)(left[y] - 2, y)] = data_1.T.sand;
+            terr[i0(left[y] - 2, y)] = data_1.T.sand;
         if (r(2, y, 2, 3) === 0)
-            terr[(0, exports.at)(left[y] + RW + 1, y)] = data_1.T.sand;
+            terr[i0(left[y] + RW + 1, y)] = data_1.T.sand;
     }
+    // 外側の小川。鉱石の近くでも水車を回せるように、大きな川へ流れこむ
+    const creek = (from, to, y0, k) => { let y = y0; for (let x = from; x <= to; x++) {
+        if (x % 3 === 0)
+            y = Math.max(y0 - 2, Math.min(y0 + 2, y + r(x, y0, k, 3) - 1));
+        for (let q = -1; q <= 4; q++) {
+            const i = i0(x, y + q);
+            if (terr[i] === data_1.T.water)
+                continue;
+            if (q < 0 || q > 3)
+                terr[i] = data_1.T.sand;
+            else
+                terr[i] = Math.abs(x - from) % 17 > 14 ? data_1.T.shallow : data_1.T.water;
+        }
+    } };
+    creek(A, left[-15] - 1, -17, 21);
+    creek(left[75] + RW, B - 1, 73, 22);
     // 歩いて渡れる浅瀬
-    for (const y0 of [14, 49])
+    for (const y0 of [-24, 14, 49, 84])
         for (let y = y0; y < y0 + 2; y++)
             for (let x = left[y]; x < left[y] + RW; x++)
-                terr[(0, exports.at)(x, y)] = data_1.T.shallow;
+                terr[i0(x, y)] = data_1.T.shallow;
     // かたまり。中心から離れるほど減る
     const blob = (bx, by, rx, ry, t, k) => {
         for (let y = by - ry; y <= by + ry; y++)
             for (let x = bx - rx; x <= bx + rx; x++) {
-                if (!(0, exports.inMap)(x, y))
+                if (!inside(x, y))
                     continue;
-                const i = (0, exports.at)(x, y);
+                const i = i0(x, y);
                 if (terr[i] === data_1.T.water || terr[i] === data_1.T.shallow)
                     continue;
                 const d = ((x - bx) * (x - bx) * 100) / (rx * rx) + ((y - by) * (y - by) * 100) / (ry * ry);
@@ -1304,15 +1557,38 @@ function makeMap(seed) {
     blob(left[17] - 3, 18, 2, 2, data_1.T.clay, 9);
     blob(left[36] + RW + 2, 36, 2, 3, data_1.T.clay, 10);
     blob(left[57] + RW + 2, 57, 2, 3, data_1.T.clay, 11);
+    // 外側の鉱石。銅は北の小川の手前、すずは川の向こう、鉄は小川の奥
+    const j = (k, n) => r(k, 77, 23, n * 2 + 1) - n;
+    blob(8 + j(1, 3), -8, 5, 4, data_1.T.copper, 31);
+    blob(12 + j(2, 3), 73, 5, 4, data_1.T.copper, 32);
+    blob(63 + j(3, 3), 67, 4, 3, data_1.T.tin, 33);
+    blob(58 + j(4, 3), -9, 4, 4, data_1.T.tin, 34);
+    blob(-3 + j(5, 3), -25, 6, 4, data_1.T.iron, 35);
+    blob(80 + j(6, 3), 83, 6, 4, data_1.T.iron, 36);
+    blob(-20, 33 + j(7, 4), 4, 5, data_1.T.iron, 37);
+    blob(-16, -8 + j(8, 2), 5, 4, data_1.T.rock, 38);
+    blob(80, 25 + j(9, 5), 5, 5, data_1.T.rock, 39);
+    blob(-14, 62 + j(10, 4), 5, 4, data_1.T.rock, 40);
+    blob(74, -24, 5, 3, data_1.T.rock, 41);
+    blob(20, -12, 2, 2, data_1.T.clay, 42);
+    blob(74, 68, 2, 2, data_1.T.clay, 43);
+    blob(-18, 12, 3, 3, data_1.T.clay, 44);
+    blob(84, 48, 3, 3, data_1.T.clay, 45);
     // 木は森ごとにまとめる
     const forest = (x, y) => {
-        const s = 8, gx = Math.floor(x / s), gy = Math.floor(y / s), fx = x % s, fy = y % s;
+        const s = 8, gx = Math.floor(x / s), gy = Math.floor(y / s), fx = x - gx * s, fy = y - gy * s;
         const v = (a, b) => r(a, b, 12, 100);
         return (v(gx, gy) * (s - fx) * (s - fy) + v(gx + 1, gy) * fx * (s - fy) + v(gx, gy + 1) * (s - fx) * fy + v(gx + 1, gy + 1) * fx * fy) / (s * s);
     };
-    for (let y = 0; y < exports.H; y++)
-        for (let x = 0; x < exports.W; x++) {
-            const i = (0, exports.at)(x, y), t = terr[i], n = r(x, y, 13, 1000), dx = Math.abs(x - exports.SPAWN.x), dy = Math.abs(y - exports.SPAWN.y), near = dx < 5 && dy < 5;
+    const ORE = { [data_1.T.copper]: data_1.O.copper, [data_1.T.tin]: data_1.O.tin, [data_1.T.iron]: data_1.O.iron };
+    for (let y = A; y < B; y++)
+        for (let x = A; x < B; x++) {
+            const i = i0(x, y), t = terr[i], n = r(x, y, 13, 1000), dx = Math.abs(x + exports.OFF - exports.SPAWN.x), dy = Math.abs(y + exports.OFF - exports.SPAWN.y), near = dx < 5 && dy < 5;
+            if (ORE[t]) {
+                if (n < 420)
+                    obj[i] = ORE[t];
+                continue;
+            }
             if (t === data_1.T.rock) {
                 if (n < 330)
                     obj[i] = data_1.O.boulder;
@@ -1327,8 +1603,8 @@ function makeMap(seed) {
             }
             if (t !== data_1.T.grass)
                 continue;
-            const f = forest(x, y), edge = x < 2 || y < 2 || x > exports.W - 3 || y > exports.H - 3;
-            if (!near && (edge ? n < 700 : n < (f > 58 ? 300 : f > 42 ? 90 : 18)))
+            const f = forest(x, y), edge = x < A + 2 || y < A + 2 || x > B - 3 || y > B - 3, wild = x < 0 || y < 0 || x >= exports.OLD || y >= exports.OLD;
+            if (!near && (edge ? n < 700 : n < (f > 58 ? (wild ? 420 : 300) : f > 42 ? (wild ? 130 : 90) : 18)))
                 obj[i] = data_1.O.tree;
             else if (n > 962)
                 obj[i] = data_1.O.pebble;
@@ -1376,15 +1652,19 @@ exports.suggestSpot = suggestSpot;
 // 軸やベルトの「おすすめの線」と「おすすめの場所」を探す
 const data_1 = require("core/data.js");
 const map_1 = require("core/map.js");
+const sim_1 = require("core/sim.js");
+const RIVER = 34 + map_1.OFF;
 const dirOf = (ax, ay, bx, by) => (by < ay ? 0 : bx > ax ? 1 : by > ay ? 2 : 3);
 exports.dirOf = dirOf;
+// from のどれかから to まで、一番短い線を1回で探す
 function linePath(s, b, from, to) {
     const free = (x, y) => (0, map_1.inMap)(x, y) && !s.blocked(b, x, y), ends = new Map(s.around(to).map(c => [(0, map_1.at)(c[0], c[1]), c[2]])), prev = new Map(), q = [];
-    for (const [x, y] of s.around(from))
-        if (free(x, y)) {
-            prev.set((0, map_1.at)(x, y), -1);
-            q.push((0, map_1.at)(x, y));
-        }
+    for (const f of from)
+        for (const [x, y] of s.around(f))
+            if (free(x, y) && !prev.has((0, map_1.at)(x, y))) {
+                prev.set((0, map_1.at)(x, y), -1);
+                q.push((0, map_1.at)(x, y));
+            }
     for (let h = 0; h < q.length; h++) {
         const i = q[h], x = i % map_1.W, y = (i / map_1.W) | 0;
         if (ends.has(i)) {
@@ -1405,23 +1685,27 @@ function linePath(s, b, from, to) {
     }
     return null;
 }
-function suggestLine(s, b) {
+const soft = (m) => m.b !== 'fire' && (data_1.BUILDS[m.b].kind === 'burner' || data_1.BUILDS[m.b].kind === 'smelt'); // 機械の次に、かまどや炉をつなぐ
+function suggestLine(s, b, only) {
     let best = null;
     const tryIt = (a, c) => { const p = linePath(s, b, a, c); if (p && p.length < 40 && (!best || p.length < best.length))
         best = p; };
     if (b === 'shaft') {
-        const src = s.w.m.filter(m => s.isPower(m) && (s.netInfo.get(m.id)?.have || 0) > 0), dst = s.w.m.filter(m => data_1.BUILDS[m.b].kind === 'maker' && !(s.netInfo.get(m.id)?.have));
-        for (const a of src.slice(0, 40))
-            for (const c of dst.slice(0, 6))
-                tryIt(a, c);
+        const dst = only ? [only] : s.w.m.filter(m => (0, sim_1.drains)(data_1.BUILDS[m.b]) && !(s.netInfo.get(m.id)?.have));
+        for (const c of dst.slice(0, 8)) {
+            const spare = (n) => s.w.m.filter(m => { const q = s.isPower(m) && s.netInfo.get(m.id); return !!q && q.have > 0 && q.have - q.use >= n; });
+            tryIt(spare(data_1.BUILDS[c.b].power || 1), c);
+            if (!only && !best)
+                tryIt(spare(-1e9), c);
+        }
     }
     if (b === 'belt') {
-        const src = s.w.m.filter(m => (data_1.BUILDS[m.b].kind === 'maker' || m.b === 'kiln') && !s.around(m).some(([x, y, side]) => { const n = s.machineAt(x, y); return !!n && (n.b === 'store' || (n.b === 'belt' && n.d !== (side + 2) % 4)); })), dst = s.w.m.filter(m => m.b === 'store');
-        for (const kiln of [false, true])
+        const src = s.w.m.filter(m => (data_1.BUILDS[m.b].kind === 'maker' || soft(m)) && !s.around(m).some(([x, y, side]) => { const n = s.machineAt(x, y); return !!n && (n.b === 'store' || (n.b === 'belt' && n.d !== (side + 2) % 4)); })), dst = s.w.m.filter(m => m.b === 'store');
+        for (const late of [false, true])
             if (!best)
-                for (const a of src.filter(m => (m.b === 'kiln') === kiln).slice(0, 8))
+                for (const a of src.filter(m => soft(m) === late).slice(0, 8))
                     for (const c of dst.slice(0, 8))
-                        tryIt(a, c);
+                        tryIt([a], c);
     }
     return best;
 }
@@ -1430,13 +1714,13 @@ function suggestSpot(s, b, px, py) {
     const mk = (f) => s.w.m.filter(f).map(m => [m.x + .5, m.y + .5]);
     let near = [];
     if (b === 'wheel') {
-        near = mk(m => data_1.BUILDS[m.b].kind === 'maker' && !(s.netInfo.get(m.id)?.have));
+        near = mk(m => (0, sim_1.drains)(data_1.BUILDS[m.b]) && !(s.netInfo.get(m.id)?.have));
         if (!near.length) {
             let bd = 1e9, c = null;
             for (let y = 0; y < map_1.H; y++)
                 for (let x = 0; x < map_1.W; x++)
                     if (s.map.terr[(0, map_1.at)(x, y)] === data_1.T.rock) {
-                        const q = Math.hypot(x - px, y - py) + Math.abs(x - 34);
+                        const q = Math.hypot(x - px, y - py) + Math.abs(x - RIVER);
                         if (q < bd) {
                             bd = q;
                             c = [x, y];
@@ -1446,8 +1730,12 @@ function suggestSpot(s, b, px, py) {
                 near = [c];
         }
     }
+    if (d.on === 'ore' || d.on === 'wood' || d.kind === 'bellows')
+        return farSpot(s, b, px, py);
     if (d.kind === 'maker')
         near = mk(m => (m.b === 'wheel' || !!m.done) && s.netInfo.get(m.id).use < s.netInfo.get(m.id).have);
+    if (b === 'furnace')
+        near = mk(m => (data_1.BUILDS[m.b].kind === 'source' || !!m.done)); // あとで水車ふいごをつなげるように、水車の近く
     if (b === 'store') {
         near = mk(m => data_1.BUILDS[m.b].kind === 'maker');
         // まだ機械がなければ、これから機械を置く岩場の近くにする。ベルトが短く済む
@@ -1456,7 +1744,7 @@ function suggestSpot(s, b, px, py) {
             for (let y = 0; y < map_1.H; y++)
                 for (let x = 0; x < map_1.W; x++)
                     if (s.map.terr[(0, map_1.at)(x, y)] === data_1.T.rock) {
-                        const q = Math.hypot(x - px, y - py) + Math.abs(x - 34);
+                        const q = Math.hypot(x - px, y - py) + Math.abs(x - RIVER);
                         if (q < bd) {
                             bd = q;
                             near = [[x, y]];
@@ -1490,12 +1778,57 @@ function suggestSpot(s, b, px, py) {
         }
     return best;
 }
+// 地図全体から探す物。ほり機は水の近くの鉱石、のこぎりは水車の近くの森、ふいごは炉のとなり
+function farSpot(s, b, px, py) {
+    const d = data_1.BUILDS[b], pw = s.w.m.filter(m => data_1.BUILDS[m.b].kind === 'source' || !!m.done && !!data_1.BUILDS[m.b].power && !(0, sim_1.drains)(data_1.BUILDS[m.b]));
+    let best = null, bs = 1e9;
+    const toPower = (x, y) => { let q = 40; for (const m of pw)
+        q = Math.min(q, Math.hypot(m.x - x, m.y - y)); return q; };
+    const toWater = (x, y) => { for (let r = 1; r < 16; r++)
+        for (let k = -r; k <= r; k++)
+            for (const [a, c] of [[x + k, y - r], [x + k, y + r], [x - r, y + k], [x + r, y + k]])
+                if ((0, map_1.inMap)(a, c) && s.map.terr[(0, map_1.at)(a, c)] === data_1.T.water)
+                    return r; return 16; };
+    const test = (x, y, v) => { if (v < bs && !s.blocked(b, x, y)) {
+        bs = v;
+        best = [x, y];
+    } };
+    if (d.kind === 'bellows') {
+        for (const f of s.w.m)
+            if (f.air !== undefined && !data_1.BUILDS[f.b].power) {
+                const fed = s.around(f).some(([x, y]) => s.machineAt(x, y)?.b === b);
+                for (let y = f.y - d.h; y <= f.y + 2; y++)
+                    for (let x = f.x - d.w; x <= f.x + 2; x++) {
+                        const cornerX = x === f.x - d.w || x === f.x + 2, cornerY = y === f.y - d.h || y === f.y + 2;
+                        if (cornerX === cornerY)
+                            continue;
+                        test(x, y, toPower(x, y) + (fed ? 200 : 0) + Math.hypot(x - px, y - py) * .1);
+                    }
+            }
+        return best;
+    }
+    for (let y = 1; y < map_1.H - d.h; y++)
+        for (let x = 1; x < map_1.W - d.w; x++) {
+            if (d.on === 'ore') {
+                if (!data_1.ORE[s.map.terr[(0, map_1.at)(x, y)]])
+                    continue;
+                test(x, y, Math.min(toWater(x, y) * 1.5, toPower(x, y)) + Math.hypot(x - px, y - py));
+            }
+            else {
+                const v = toPower(x, y) * 1.5 + Math.hypot(x - px, y - py) * .3;
+                if (v < bs)
+                    test(x, y, v);
+            }
+        }
+    return best;
+}
 
 },
 "core/sim.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TOOLS = exports.Sim = exports.costList = exports.total = exports.DY = exports.DX = void 0;
+exports.TOOLS = exports.Sim = exports.drains = exports.itemOf = exports.costList = exports.total = exports.DY = exports.DX = void 0;
 exports.newWorld = newWorld;
+exports.migrate = migrate;
 // 世界の計算。画面にも通信にも触らない。同じ世界に同じ操作を同じ順で入れると、必ず同じ結果になる
 const data_1 = require("core/data.js");
 Object.defineProperty(exports, "TOOLS", { enumerable: true, get: function () { return data_1.TOOLS; } });
@@ -1512,8 +1845,33 @@ exports.total = total;
 const costList = (c) => data_1.ITEM_IDS.filter(k => c[k]).map(k => [k, c[k]]);
 exports.costList = costList;
 function newWorld(seed) {
-    return { v: 1, seed, tick: 0, play: 0, next: 1, goal: 0, stats: {}, players: {}, objs: {}, m: [] };
+    return { v: 2, seed, tick: 0, play: 0, next: 1, goal: 0, stats: {}, players: {}, objs: {}, m: [] };
 }
+// 前の版(地図が64×64)のセーブを、広い地図の真ん中へ移す
+function migrate(w) {
+    if (w.v !== 1)
+        return w;
+    for (const m of w.m) {
+        m.x += map_1.OFF;
+        m.y += map_1.OFF;
+    }
+    for (const p of Object.values(w.players)) {
+        p.x += map_1.OFF * 100;
+        p.y += map_1.OFF * 100;
+    }
+    const objs = {};
+    for (const [k, v] of Object.entries(w.objs)) {
+        const i = +k;
+        objs[(0, map_1.at)((i % map_1.OLD) + map_1.OFF, Math.floor(i / map_1.OLD) + map_1.OFF)] = v;
+    }
+    w.objs = objs;
+    w.v = 2;
+    return w;
+}
+const itemOf = (m) => m.o || data_1.BUILDS[m.b].item; // ほり機などが作る物
+exports.itemOf = itemOf;
+const drains = (d) => d.kind === 'maker' || d.kind === 'bellows' || (d.kind === 'smelt' && !!d.power); // 力を使う機械
+exports.drains = drains;
 class Sim {
     constructor(w) {
         this.w = w;
@@ -1584,7 +1942,7 @@ class Sim {
         return !!o && !!data_1.OBJS[o].solid;
     }
     // ---- 力の計算 ----
-    isPower(m) { const k = data_1.BUILDS[m.b].kind; return k === 'source' || k === 'shaft' || k === 'maker' || (k === 'site' && !!m.done); }
+    isPower(m) { const k = data_1.BUILDS[m.b].kind; return k === 'source' || k === 'shaft' || (0, exports.drains)(data_1.BUILDS[m.b]) || (k === 'site' && !!m.done); }
     power() {
         this.net.clear();
         this.netInfo.clear();
@@ -1608,7 +1966,7 @@ class Sim {
             let have = 0, use = 0;
             for (const m of group) {
                 const d = (0, data_1.defOf)(m);
-                if (d.kind === 'maker')
+                if ((0, exports.drains)(d))
                     use += d.power;
                 else if (d.kind === 'source' || d.kind === 'site')
                     have += d.power;
@@ -1621,7 +1979,7 @@ class Sim {
         }
     }
     // ---- 材料 ----
-    cap(p) { return p.tools.basket ? data_1.BAG_BASKET : data_1.BAG; }
+    cap(p) { return p.tools.cart ? data_1.BAG_CART : p.tools.basket ? data_1.BAG_BASKET : data_1.BAG; }
     have(p, i) { let n = p.bag[i] || 0; for (const m of this.w.m)
         if (m.b === 'store')
             n += m.in[i] || 0; return n; }
@@ -1668,10 +2026,16 @@ class Sim {
                     return '灰色の岩場に置きます';
                 if (d.on === 'clay' && t !== data_1.T.clay)
                     return '赤茶色の粘土の上に置きます';
+                if (d.on === 'ore' && !data_1.ORE[t])
+                    return '銅、すず、鉄の岩場に置きます';
+                if (d.on === 'ore' && t !== this.map.terr[(0, map_1.at)(x, y)])
+                    return '1種類の岩場の上だけに置きます';
                 const o = this.objAt(i);
-                if (o && data_1.OBJS[o].tool === 'axe')
+                if (o && data_1.OBJS[o].tool === 'axe' && d.on !== 'wood')
                     return '先に木を切ってください';
             }
+        if (d.on === 'wood' && this.trees(x, y, d) < 8)
+            return '木が多い森の中に置きます';
         if (d.on === 'water' && d.kind !== 'bridge') {
             const land = this.around({ id: 0, b, x, y, d: 0 }).some(([xx, yy]) => { const t = this.map.terr[(0, map_1.at)(xx, yy)]; return t !== data_1.T.water && t !== data_1.T.shallow; });
             if (!land)
@@ -1679,6 +2043,11 @@ class Sim {
         }
         return '';
     }
+    // まわりに生えている木の数。切ったばかりの木も数える
+    trees(x, y, d) { let n = 0; for (let yy = y - 3; yy < y + d.h + 3; yy++)
+        for (let xx = x - 3; xx < x + d.w + 3; xx++)
+            if ((0, map_1.inMap)(xx, yy) && this.map.obj[(0, map_1.at)(xx, yy)] === data_1.O.tree && this.w.objs[(0, map_1.at)(xx, yy)]?.[1] !== -1)
+                n++; return n; }
     place(b, x, y, d) {
         const def = data_1.BUILDS[b], m = { id: this.w.next++, b, x, y, d };
         if (def.kind === 'burner')
@@ -1687,6 +2056,12 @@ class Sim {
             m.in = {};
         if (def.kind === 'maker')
             Object.assign(m, { out: {}, p: 0, rr: 0 });
+        if (def.on === 'ore')
+            m.o = data_1.ORE[this.map.terr[(0, map_1.at)(x, y)]];
+        if (def.kind === 'smelt')
+            this.fire(m);
+        if (def.kind === 'bellows')
+            m.p = 0;
         if (def.kind === 'belt')
             Object.assign(m, { it: '', p: 0, f: (d + 2) % 4 });
         if (def.kind === 'site')
@@ -1697,6 +2072,28 @@ class Sim {
         this.stat('built.' + b);
         return m;
     }
+    // 炉の中身を用意する
+    fire(m) { Object.assign(m, { in: {}, out: {}, p: 0, rr: 0, air: 0, r: data_1.BUILDS[m.b].melts[0] }); }
+    // 材料を返す。持てる分は持ち物へ、残りは倉庫へ。どちらにも入らない分は、あふれても持ち物に残す
+    giveBack(p, back) { for (const [i, k] of (0, exports.costList)(back)) {
+        let left = k;
+        const a = Math.min(left, Math.max(0, this.cap(p) - (p.bag[i] || 0)));
+        add(p.bag, i, a);
+        left -= a;
+        for (const m of this.w.m) {
+            if (!left)
+                break;
+            if (m.b !== 'store')
+                continue;
+            const t = Math.min(left, Math.max(0, this.room(m, i)));
+            if (t) {
+                add(m.in, i, t);
+                left -= t;
+            }
+        }
+        if (left)
+            add(p.bag, i, left);
+    } }
     // ---- 操作 ----
     apply(c) {
         const w = this.w, no = (msg, full = false) => { this.events.push({ k: 'no', p: c.p, msg, full }); };
@@ -1762,7 +2159,7 @@ class Sim {
             }
             case 'build': {
                 const d = data_1.BUILDS[c.b];
-                if (!d || !this.unlocked(c.b) || d.kind === 'belt' || d.kind === 'shaft')
+                if (!d || d.hide || !this.unlocked(c.b) || d.kind === 'belt' || d.kind === 'shaft')
                     return;
                 const why = this.blocked(c.b, c.x, c.y);
                 if (why)
@@ -1831,26 +2228,7 @@ class Sim {
                     this.cells(m, i => { if (w.objs[i] && w.objs[i][1] === -1)
                         w.objs[i] = [0, w.tick + 600]; });
                 }
-                // 持てる分は持ち物へ、残りは倉庫へ。どちらにも入らない分は、あふれても持ち物に残す
-                for (const [i, k] of (0, exports.costList)(back)) {
-                    let left = k;
-                    const a = Math.min(left, Math.max(0, this.cap(p) - (p.bag[i] || 0)));
-                    add(p.bag, i, a);
-                    left -= a;
-                    for (const m of w.m) {
-                        if (!left)
-                            break;
-                        if (m.b !== 'store')
-                            continue;
-                        const t = Math.min(left, Math.max(0, this.room(m, i)));
-                        if (t) {
-                            add(m.in, i, t);
-                            left -= t;
-                        }
-                    }
-                    if (left)
-                        add(p.bag, i, left);
-                }
+                this.giveBack(p, back);
                 if (n) {
                     this.reindex();
                     this.events.push({ k: 'removed', p: c.p });
@@ -1877,6 +2255,31 @@ class Sim {
                 this.power();
                 this.rev++;
                 this.events.push({ k: 'up', p: c.p, b: m.b, id: m.id, lv: u.lv, n: u.all.length });
+                return;
+            }
+            case 'pump': {
+                const m = this.byId.get(c.id);
+                if (!m || m.air === undefined || data_1.BUILDS[m.b].power)
+                    return;
+                m.air = Math.min(data_1.AIR_MAX, m.air + data_1.AIR_PUMP);
+                this.stat('pump');
+                return;
+            }
+            case 'set': {
+                const m = this.byId.get(c.id), d = m && data_1.BUILDS[m.b];
+                if (!m || !d.melts?.includes(c.r) || m.r === c.r)
+                    return;
+                if ((data_1.MELTS[c.r].lv || 1) > (m.lv || 1))
+                    return no(`炉をレベル${data_1.MELTS[c.r].lv}に強化すると、${data_1.MELTS[c.r].name}をとかせます`);
+                m.r = c.r;
+                m.p = 0;
+                const back = {};
+                for (const [i, k] of (0, exports.costList)(m.in))
+                    if (!data_1.MELTS[c.r].cost[i]) {
+                        add(back, i, k);
+                        add(m.in, i, -k);
+                    }
+                this.giveBack(p, back);
                 return;
             }
             case 'put': {
@@ -1950,9 +2353,9 @@ class Sim {
         p.hit = w.tick;
         const s = w.objs[i] && w.objs[i][1] === 0 ? w.objs[i] : [0, 0];
         s[0]++;
-        if (s[0] >= d.hits) {
+        if (s[0] >= d.hits || (p.tools.pick && d.tool && d.tool !== 'axe')) {
             w.objs[i] = [0, w.tick + d.regrow];
-            give(d.give, d.tool === 'hammer');
+            give(d.give, !!d.tool && d.tool !== 'axe');
         }
         else {
             w.objs[i] = s;
@@ -1998,28 +2401,35 @@ class Sim {
             return d.cap - (m.in[i] || 0);
         if (d.kind === 'site')
             return m.done ? 0 : (d.needs[i] || 0) - (m.in[i] || 0);
+        if (d.kind === 'smelt')
+            return data_1.MELTS[m.r].cost[i] ? d.capIn - (m.in[i] || 0) : 0;
         if (d.kind === 'burner') {
-            if (i === data_1.BAKE.from)
+            if (i === (d.from || data_1.BAKE.from))
                 return d.capIn - (m.in[i] || 0);
-            if (data_1.FUEL[i])
+            if (data_1.FUEL[i] && !d.self)
                 return Math.ceil((d.fuelCap - m.fuel) / data_1.FUEL[i]);
         }
         return 0;
     }
     insert(m, i, n) {
         const d = data_1.BUILDS[m.b];
-        if (d.kind === 'burner' && data_1.FUEL[i]) {
+        if (d.kind === 'burner' && data_1.FUEL[i] && !d.self) {
             m.fuel = m.fuel + data_1.FUEL[i] * n;
             return;
         }
         add(m.in, i, n);
         if (d.kind === 'site' && (0, exports.costList)(d.needs).every(([k, v]) => (m.in[k] || 0) >= v)) {
+            this.stat('done.' + m.b);
+            const was = m.b;
             m.done = 1;
             m.in = {};
-            this.stat('done.' + m.b);
+            if (d.into) {
+                m.b = d.into;
+                this.fire(m);
+            }
             this.power();
             this.rev++;
-            this.events.push({ k: 'done', b: m.b, id: m.id });
+            this.events.push({ k: 'done', b: was, id: m.id });
         }
     }
     // 機械が作った物を、となりのベルトか倉庫へ1つ出す
@@ -2058,6 +2468,12 @@ class Sim {
         w.play++;
         for (const c of cmds)
             this.apply(c);
+        if (w.tick % 1200 === 0)
+            for (const k of Object.keys(w.objs)) {
+                const t = w.objs[k][1];
+                if (t > 0 && w.tick >= t)
+                    delete w.objs[k];
+            } // また生えた場所の記録は消して、世界を軽くする
         this.machines();
         while (w.goal < data_1.GOALS.length && (w.stats[data_1.GOALS[w.goal].count.s] || 0) >= data_1.GOALS[w.goal].count.n) {
             this.events.push({ k: 'goal', g: w.goal });
@@ -2093,21 +2509,23 @@ class Sim {
                 }
             }
             else if (d.kind === 'burner') {
-                if ((m.in.clay || 0) > 0 && (0, exports.total)(m.out) < d.capOut && (m.p > 0 || m.fuel > 0)) {
+                const from = d.from || data_1.BAKE.from, to = d.to || data_1.BAKE.to;
+                if ((m.in[from] || 0) > 0 && (0, exports.total)(m.out) < d.capOut && (m.p > 0 || d.self || m.fuel > 0)) {
                     if (m.p === 0) {
-                        const n = Math.min(d.batch || 1, m.in.clay, m.fuel);
-                        m.fuel -= n;
+                        const n = Math.min(d.batch || 1, m.in[from], d.self ? 99 : m.fuel);
+                        if (!d.self)
+                            m.fuel -= n;
                         if (n > 1)
                             m.n = n;
                         else
                             delete m.n;
                     }
                     if (++m.p >= d.time) {
-                        const n = Math.min(m.n || 1, m.in.clay);
+                        const n = Math.min(m.n || 1, m.in[from]);
                         m.p = 0;
-                        add(m.in, data_1.BAKE.from, -n);
-                        add(m.out, data_1.BAKE.to, n);
-                        this.stat('got.' + data_1.BAKE.to, n);
+                        add(m.in, from, -n);
+                        add(m.out, to, n);
+                        this.stat('got.' + to, n);
                     }
                 }
                 if (fast || this.w.tick % 5 === 0)
@@ -2119,19 +2537,62 @@ class Sim {
                     m.p += r;
                     if (m.p >= d.time * 100) {
                         m.p -= d.time * 100;
-                        add(m.out, d.item, 1);
-                        this.stat('auto.' + d.item);
+                        add(m.out, (0, exports.itemOf)(m), 1);
+                        this.stat('auto.' + (0, exports.itemOf)(m));
+                        if (m.o)
+                            this.stat('auto.ore');
                     }
                 }
                 if (fast || this.w.tick % 5 === 0)
                     this.eject(m);
             }
+            else if (d.kind === 'smelt') {
+                const c = data_1.MELTS[m.r], rate = d.power ? this.net.get(m.id) || 0 : m.air > 0 ? 100 : 0;
+                if (rate && this.fed(m, d)) {
+                    if (!d.power)
+                        m.air--;
+                    m.p += rate * d.speed;
+                    if (m.p >= c.time * 100) {
+                        m.p -= c.time * 100;
+                        for (const [i, n] of (0, exports.costList)(c.cost))
+                            add(m.in, i, -n);
+                        add(m.out, c.to, c.n);
+                        this.stat('got.' + c.to, c.n);
+                    }
+                }
+                if (fast || d.power || this.w.tick % 5 === 0)
+                    this.eject(m);
+            }
+            else if (d.kind === 'bellows') {
+                const r = this.net.get(m.id) || 0;
+                if (!r)
+                    continue;
+                m.p += r;
+                if (m.p < 100)
+                    continue;
+                m.p -= 100;
+                let hit = false;
+                for (const [x, y] of this.around(m)) {
+                    const n = this.machineAt(x, y);
+                    if (n && n.air !== undefined && !data_1.BUILDS[n.b].power) {
+                        hit = true;
+                        if (n.air < data_1.AIR_MAX)
+                            n.air++;
+                    }
+                }
+                if (hit)
+                    this.stat('auto.air');
+            }
         }
     }
+    // 炉に材料がそろっていて、できた物を置く場所もあるか
+    fed(m, d) { const c = data_1.MELTS[m.r]; return (0, exports.total)(m.out) + c.n <= d.capOut && (0, exports.costList)(c.cost).every(([i, n]) => (m.in[i] || 0) >= n); }
     busy(m) {
         const d = (0, data_1.defOf)(m);
         if (d.kind === 'burner')
-            return (m.in.clay || 0) > 0 && (0, exports.total)(m.out) < d.capOut && (m.p > 0 || m.fuel > 0);
+            return (m.in[d.from || data_1.BAKE.from] || 0) > 0 && (0, exports.total)(m.out) < d.capOut && (m.p > 0 || !!d.self || m.fuel > 0);
+        if (d.kind === 'smelt')
+            return this.fed(m, d) && (d.power ? (this.net.get(m.id) || 0) > 0 : m.air > 0);
         if (d.kind === 'maker')
             return (this.net.get(m.id) || 0) > 0 && (0, exports.total)(m.out) < d.capOut;
         return false;
@@ -2151,7 +2612,7 @@ const LINEABLE = (d) => d.kind === 'belt' || d.kind === 'shaft' || d.kind === 'b
 },
 "app/art.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SHIRTS = void 0;
+exports.CHUNK = exports.SHIRTS = void 0;
 exports.makeArt = makeArt;
 exports.groundArt = groundArt;
 const map_1 = require("core/map.js");
@@ -2180,11 +2641,22 @@ const ICONS = {
     gear: [['.....##.....', '..#.#ll#.#..', '.#l##ll##l#.', '..#llllll#..', '.##ll##ll##.', '#lll#..#mmm#', '#lll#..#mmm#', '.##lm##mm##.', '..#mmmmmm#..', '.#m##mm##m#.', '..#.#mm#.#..', '.....##.....'], { l: '#e0b374', m: '#b5814a' }],
     clay: [['............', '............', '....####....', '..##llll##..', '.#lllmmmm#..', '.#llmmmmmm#.', '#llmmmmmmm#.', '#lmmmmdmmmd#', '#mmmdmmmddd#', '.#mmmmdddd#.', '..########..', '............'], { l: '#dd9068', m: '#c06f48', d: '#95502f' }],
     brick: [['............', '............', '...########.', '..#llllllm#.', '.#llllllmd#.', '##########d#', '#mmmmmmmm#d#', '#mmdmmmmm#d#', '#mmmmmdmm##.', '#dddddddd#..', '##########..', '............'], { l: '#e58a63', m: '#c65f3f', d: '#8f3f2b' }],
+    charcoal: [['............', '......####..', '....##mmmm#.', '..##mmmmlm##', '.#mmmlmmm#g#', '#mmlmmmm#gr#', '#mmmmml#grg#', '#ddlmmm#rg#.', '#dddmm##g#..', '.#dddd###...', '..####......', '............'], { m: '#4a4552', l: '#6a6474', d: '#35303d', g: '#7b7585', r: '#e2703a' }],
     axe: [['............', '...###......', '..#wwl##....', '.#wwllmb#...', '.#wllmbb##..', '.#llmbyb#l#.', '..##bb#yb##.', '....#bb#....', '.....#bb#...', '......#bb#..', '.......#b#..', '........#...'], { w: '#e4e7ec', l: '#b9bec8', m: '#8d93a0', b: '#9c6b3f', y: '#d8c46a' }],
     hammer: [['...####.....', '..#llmm#....', '.#llmmmd#...', '.#lmmmdd##..', '.#mmmddyb#..', '..#mddbyb#..', '...##byb#...', '.....#bb#...', '......#bb#..', '.......#bb#.', '........#b#.', '.........#..'], { l: '#c9ccd2', m: '#a0a5ae', d: '#777c88', b: '#9c6b3f', y: '#d8c46a' }],
     basket: [['...######...', '..#......#..', '.#........#.', '############', '#yoyoyoyoyo#', '#oyoyoyoyoy#', '.#yoyoyoyo#.', '.#oyoyoyoy#.', '.#yoyoyoyo#.', '..#yoyoyo#..', '..########..', '............'], { y: '#d9b36a', o: '#a97c3c' }],
     power: [['............', '.....##.....', '..##bbbb##..', '.#bbwbbbbb#.', '.#bwbbbbbb#.', '#bbbb##bbbb#', '#bbbb##bbbb#', '.#bbbbbbwb#.', '.#bbbbbwbb#.', '..##bbbb##..', '.....##.....', '............'], { b: '#5fa0cc', w: '#d7ecf7' }],
 };
+const ORE_ROWS = ['............', '....####....', '..##llmp##..', '.#lppmmmpd#.', '.#lpqmmmmd#.', '#llmmmppmdd#', '#lmmmdpqmdd#', '#mppmddmddd#', '.#pqmmmppd#.', '..##dddq##..', '....####....', '............'], BAR_ROWS = ['............', '............', '....#######.', '...#lllllm#.', '..#lwwllmd#.', '.########dd#', '#mmmmmmm#dd#', '#mlmmmmmd#d#', '#mmmmmmdd##.', '#########...', '............', '............'];
+const rock = { l: '#c9ccd2', m: '#a0a5ae', d: '#777c88' }, bar = (w, l, m, d) => ({ w, l, m, d });
+Object.assign(ICONS, {
+    cuore: [ORE_ROWS, { ...rock, p: '#4fb39a', q: '#2f7f72' }], tinore: [ORE_ROWS, { ...rock, m: '#b9bdc6', p: '#ffffff', q: '#dfe6f2' }], ironore: [ORE_ROWS, { l: '#b7a7a3', m: '#94807d', d: '#6c5a5a', p: '#c4553a', q: '#8f3527' }],
+    copper: [BAR_ROWS, bar('#ffd9b8', '#f0a070', '#d97c48', '#a8562c')], bronze: [BAR_ROWS, bar('#fff0b0', '#e6bd5a', '#c4963a', '#8f6a22')], iron: [BAR_ROWS, bar('#ffffff', '#c3cad6', '#949cab', '#666e7e')],
+    pick: [['...######...', '..#lwwlll##.', '.#lm####mml#', '.###.#bb##m#', '......#bb##.', '.....#bb#...', '....#bb#....', '...#bb#.....', '..#bb#......', '.#bb#.......', '#bb#........', '.##.........'], { w: '#fff0b0', l: '#e6bd5a', m: '#c4963a', b: '#9c6b3f' }],
+    cart: [['............', '............', '#...........', '##########..', '.#yoyoyoy##.', '.#oyoyoyo#b#', '.#yoyoyoy#.#', '..########..', '...#gg##gg#.', '..#g##gg##g#', '..#g##gg##g#', '...#gg##gg#.'], { y: '#d9b36a', o: '#a97c3c', b: '#9c6b3f', g: '#c4963a' }],
+    wind: [['............', '......###...', '.....#www#..', '......###w#.', '.#######ww#.', '#wwwwwwww#..', '.########...', '.######.....', '#wwwwww##...', '.#####ww#...', '....#ww#....', '.....##.....'], { w: '#d7ecf7' }],
+    map: [['............', '.###....###.', '#ggg####ggg#', '#gggwwggggg#', '#ggwwgggrgg#', '#gwwggggggg#', '#gwwgyggggg#', '#ggwwgggggg#', '#gggwwgggrg#', '#ggg####ggg#', '.###....###.', '............'], { g: '#8dbb5d', w: '#4487bb', r: '#d9634c', y: '#ffd75e' }],
+});
 const FRONT = ['...####...', '..#hhhh#..', '.#hhhhhh#.', '.#hssssh#.', '.#s#ss#s#.', '.#ssssss#.', '..#ssss#..', '.#cccccc#.', '#sccccccs#', '#sccCCccs#', '.#pppppp#.', '.#pp##pp#.', '.#bb##bb#.', '..##..##..'];
 const BACK = ['...####...', '..#hhhh#..', '.#hhhhhh#.', '.#hhhhhh#.', '.#hhhhhh#.', '.#shhhhs#.', '..#hhhh#..', '.#cccccc#.', '#sccccccs#', '#sccCCccs#', '.#pppppp#.', '.#pp##pp#.', '.#bb##bb#.', '..##..##..'];
 const SIDE = ['...####...', '..#hhhh#..', '.#hhhhhh#.', '.#hhhsss#.', '.#hhss#s#.', '.#hsssss#.', '..#ssss#..', '..#cccc#..', '.#ccsscc#.', '.#ccssCc#.', '..#pppp#..', '..#pppp#..', '..#bbbb#..', '...####...'];
@@ -2247,6 +2719,16 @@ function makeArt(mk) {
         p(11, 6, 2, 1, '#ced2d9');
         p(4, 11, 3, 1, '#7d8390');
     });
+    // 鉱石の岩。大きな岩に、鉱石の色の点を足す
+    for (const [n, a, b, c] of [['orecopper', '#4fb39a', '#2f7f72', ''], ['oretin', '#ffffff', '#d5deee', ''], ['oreiron', '#c4553a', '#8f3527', 'rgba(110,50,40,.35)']])
+        s[n] = draw(mk, 16, 17, (p, g) => { g.drawImage(s.boulder.c, 0, 0); if (c) {
+            g.globalCompositeOperation = 'source-atop';
+            p(0, 0, 16, 14, c);
+            g.globalCompositeOperation = 'source-over';
+        } for (const [x, y, w] of [[5, 4, 2], [9, 3, 2], [3, 8, 3], [8, 7, 3], [12, 9, 2], [5, 12, 3], [10, 12, 2]]) {
+            p(x, y, w, 2, a);
+            p(x + w - 1, y + 1, 1, 1, b);
+        } });
     s.crack1 = text(mk, ['......#.........', '......##........', '.......#........', '........#.......', '.......##.......'], {});
     s.crack2 = text(mk, ['......#.........', '......##...#....', '.......#..#.....', '...##...##......', '..#..#.##.......', '......##.#......', '......#...#.....', '.....#.....#....'], {});
     // ---- 機械 ----
@@ -2339,6 +2821,102 @@ function makeArt(mk) {
         s['wheel' + k] = wheel(32, k, false);
         s['bigwheel' + k] = wheel(48, k, true);
     }
+    // 炭焼きがま。土をかぶせた山
+    s.pit = draw(mk, 32, 32, p => {
+        p(2, 28, 28, 4, 'rgba(30,30,25,.3)');
+        const w = [[12, 8], [9, 14], [7, 18], [6, 20], [5, 22], [4, 24], [3, 26], [3, 26], [2, 28], [2, 28], [1, 30], [1, 30], [1, 30], [0, 32], [0, 32], [0, 32], [0, 32], [0, 32], [0, 32], [0, 32], [1, 30]];
+        w.forEach(([x, n], i) => { const y = 9 + i; p(x, y, n, 1, K); if (i && i < w.length - 1)
+            for (let q = 1; q < n - 1; q++) {
+                const h = (0, map_1.hash)(12, x + q, y) % 9, u = (x + q) / 32;
+                p(x + q, y, 1, 1, h === 0 ? '#6f8f46' : h === 1 ? '#5a4030' : u < .45 ? '#9a7250' : '#7d5a3e');
+            } });
+        p(13, 6, 6, 5, K);
+        p(14, 7, 4, 3, '#2b1a1c');
+        p(11, 19, 10, 11, K);
+        p(12, 20, 8, 9, '#2b1a1c');
+        p(10, 28, 12, 2, '#8d93a0');
+    });
+    // 炉。石の台に、レンガの高い筒
+    s.furnace = draw(mk, 32, 44, p => {
+        p(1, 41, 30, 3, 'rgba(30,30,25,.3)');
+        box(p, 0, 30, 32, 12, '#a0a5ae');
+        for (let y = 31; y < 41; y++)
+            for (let x = 1; x < 31; x++) {
+                const r = y >> 2;
+                if (y % 4 === 3 || (x + (r % 2) * 4) % 9 === 0)
+                    p(x, y, 1, 1, '#777c88');
+            }
+        for (let y = 2; y < 31; y++) {
+            const q = y < 5 ? 7 : 7 - Math.floor((y - 5) / 6);
+            p(q, y, 32 - 2 * q, 1, K);
+            for (let x = q + 1; x < 31 - q; x++) {
+                const r = y >> 2, mo = y % 4 === 3 || (x + (r % 2) * 4) % 8 === 0;
+                p(x, y, 1, 1, mo ? '#8f4530' : x < 14 ? '#d97a55' : '#b0563a');
+            }
+        }
+        p(6, 1, 20, 4, K);
+        p(7, 2, 18, 2, '#7d3a28');
+        p(9, 2, 14, 1, '#2b1a1c');
+        p(10, 25, 12, 16, K);
+        p(11, 26, 10, 14, '#2b1a1c');
+        p(9, 39, 14, 2, '#c9ccd2');
+    });
+    s.melt = draw(mk, 10, 12, p => { p(0, 4, 10, 8, '#e5502e'); p(1, 1, 8, 10, '#f59a35'); p(2, 4, 6, 8, '#ffd75e'); p(3, 7, 4, 5, '#fff5c4'); });
+    for (let k = 0; k < 4; k++) {
+        const q = [0, 3, 6, 3][k];
+        // ふいご。革の袋がふくらんで、しぼむ
+        s['bellows' + k] = draw(mk, 32, 34, p => { p(1, 30, 30, 4, 'rgba(30,30,30,.35)'); box(p, 1, 20, 30, 12, '#9c6b3f'); p(2, 21, 28, 2, '#c99657'); p(2, 28, 28, 3, '#6b4426'); box(p, 3, 6 + q, 26, 16 - q, '#7a4f2c'); for (let y = 9 + q; y < 21; y += 3) {
+            p(4, y, 24, 1, '#5a3620');
+            p(4, y + 1, 24, 1, '#a4753f');
+        } box(p, 2, 4 + q, 28, 5, '#e3bd84'); p(3, 7 + q, 26, 1, '#c4935a'); box(p, 13, Math.max(0, q - 1), 6, 7, '#8a5f36'); p(12, 26, 8, 4, K); p(13, 27, 6, 2, '#d97c48'); });
+        // 鉱石ほり機。青銅の歯が上下に動く
+        s['miner' + k] = draw(mk, 32, 36, p => { p(1, 32, 30, 4, 'rgba(30,30,30,.35)'); box(p, 1, 8, 30, 26, '#8a5f36'); p(2, 9, 28, 2, '#c99657'); p(2, 29, 28, 4, '#6b4426'); box(p, 6, 14, 20, 15, '#40434d'); for (const [x, y] of [[8, 25], [13, 26], [19, 25], [22, 27]])
+            p(x, y, 3, 2, '#a7acb6'); box(p, 12, q, 8, 16, '#c4935a'); p(13, 1 + q, 2, 14, '#e3bd84'); box(p, 10, 15 + q, 12, 5, '#c4963a'); p(11, 16 + q, 10, 1, '#ffe08a'); for (const x of [11, 15, 19]) {
+            p(x, 20 + q, 3, 2, K);
+            p(x + 1, 20 + q, 1, 1, '#e6bd5a');
+        } for (const x of [3, 27])
+            for (const y of [11, 26])
+                p(x, y, 2, 2, '#e6bd5a'); });
+        // 水車のこぎり。丸太の上を、丸い刃が回る
+        s['logger' + k] = draw(mk, 32, 34, p => { p(1, 30, 30, 4, 'rgba(30,30,30,.35)'); box(p, 1, 14, 30, 18, '#9c6b3f'); p(2, 15, 28, 2, '#c99657'); p(2, 27, 28, 4, '#6b4426'); box(p, 3, 18, 26, 9, '#8a5f36'); p(4, 19, 22, 2, '#a97c4c'); p(4, 24, 22, 2, '#6b4426'); p(25, 19, 3, 7, '#e3bd84'); const c = [[13, 6], [10, 12], [8, 16], [7, 18], [7, 18], [7, 18], [8, 16], [10, 12]]; c.forEach(([x, w], y) => { p(x, 5 + y * 2, w, 2, K); p(x + 1, 5 + y * 2, w - 2, 2, y < 3 ? '#e6bd5a' : '#c4963a'); }); for (let i = 0; i < 6; i++) {
+            const a = (i / 6 + k / 24) * Math.PI * 2, x = Math.round(16 + Math.cos(a) * 9), y = Math.round(13 + Math.sin(a) * 9);
+            p(x - 1, y - 1, 3, 3, K);
+            p(x, y, 1, 1, '#ffe08a');
+        } box(p, 13, 10, 6, 6, '#8a5f36'); });
+    }
+    // 大きな製鉄炉
+    s.blaston = draw(mk, 48, 68, p => {
+        p(1, 64, 46, 4, 'rgba(30,30,25,.35)');
+        box(p, 0, 46, 48, 20, '#a0a5ae');
+        for (let y = 47; y < 65; y++)
+            for (let x = 1; x < 47; x++) {
+                const r = y >> 2;
+                if (y % 4 === 3 || (x + (r % 2) * 5) % 11 === 0)
+                    p(x, y, 1, 1, '#777c88');
+            }
+        for (let y = 6; y < 47; y++) {
+            const q = 12 - Math.floor((y - 6) / 5);
+            p(q, y, 48 - 2 * q, 1, K);
+            for (let x = q + 1; x < 47 - q; x++) {
+                const r = y >> 2, mo = y % 4 === 3 || (x + (r % 2) * 4) % 8 === 0;
+                p(x, y, 1, 1, mo ? '#7d3a28' : x < 20 ? '#d97a55' : x < 32 ? '#c4633f' : '#a04c34');
+            }
+        }
+        for (const y of [16, 30, 43]) {
+            const q = 12 - Math.floor((y - 6) / 5) - 1;
+            p(q, y, 48 - 2 * q, 4, K);
+            p(q + 1, y + 1, 46 - 2 * q, 2, '#949cab');
+            p(q + 1, y + 1, 46 - 2 * q, 1, '#d5dbe6');
+        }
+        p(10, 2, 28, 7, K);
+        p(11, 3, 26, 4, '#666e7e');
+        p(14, 3, 20, 2, '#2b1a1c');
+        p(15, 44, 18, 21, K);
+        p(16, 45, 16, 19, '#2b1a1c');
+        p(13, 62, 22, 3, '#c9ccd2');
+        box(p, 1, 52, 11, 8, '#d97c48');
+        box(p, 36, 52, 11, 8, '#d97c48');
+    });
     // 強化した見た目。レベル2は石、レベル3はレンガと金で飾る
     const st = '#c9ccd2', sd = '#8d93a0', rd = '#c65f3f', rl = '#e58a63', gd = '#ffd75e';
     const over = (n, f) => { for (const l of [2, 3])
@@ -2371,6 +2949,11 @@ function makeArt(mk) {
                 p(x + 2, y + 3, 2, 1, l3 ? gd : sd);
             } p(6, 28, 20, 2, l3 ? rd : sd); p(6, 28, 20, 1, l3 ? gd : st); if (l3)
                 p(6, 5, 20, 1, gd); });
+        for (const n of ['miner', 'logger'])
+            over(n + k, (p, l3) => { const h = n === 'miner' ? 2 : 0; for (const x of [0, 26]) {
+                box(p, x, 26 + h, 6, 6, l3 ? '#949cab' : '#c4963a');
+                p(x + 1, 27 + h, 4, 1, l3 ? '#ffffff' : '#ffe08a');
+            } p(6, 28 + h, 20, 2, l3 ? '#666e7e' : '#8f6a22'); p(6, 28 + h, 20, 1, l3 ? '#d5dbe6' : '#e6bd5a'); });
         over('wheel' + k, (p, l3) => { p(4, 2, 1, 28, l3 ? gd : st); p(27, 2, 1, 28, l3 ? gd : st); p(2, 2, 2, 28, l3 ? rd : sd); p(28, 2, 2, 28, l3 ? rd : sd); box(p, 11, 11, 10, 10, l3 ? rd : sd); box(p, 13, 13, 6, 6, l3 ? gd : st); });
         over('bigwheel' + k, (p, l3) => { for (const x of [4, 41]) {
             p(x, 2, 3, 44, l3 ? rd : sd);
@@ -2392,6 +2975,24 @@ function makeArt(mk) {
         p(5, 2, 7, 9, K);
         p(6, 3, 5, 8, '#b0563a');
         p(6, 3, 5, 1, gd);
+    } });
+    over('furnace', (p, l3) => { for (const y of [10, 22]) {
+        const q = 7 - Math.floor((y - 5) / 6) - 1;
+        p(q, y, 32 - 2 * q, 4, K);
+        p(q + 1, y + 1, 30 - 2 * q, 2, l3 ? '#949cab' : '#c4963a');
+        p(q + 1, y + 1, 30 - 2 * q, 1, l3 ? '#eef1f6' : '#ffe08a');
+    } if (l3) {
+        p(6, 1, 20, 4, K);
+        p(7, 2, 18, 2, '#949cab');
+        p(9, 2, 14, 1, '#2b1a1c');
+    } });
+    over('pit', (p, l3) => { p(10, 17, 12, 3, K); p(11, 18, 10, 1, l3 ? '#d5dbe6' : '#e6bd5a'); for (const x of [2, 24]) {
+        box(p, x, 23, 6, 7, l3 ? '#949cab' : st);
+        p(x + 1, 24, 4, 1, '#eef0f4');
+    } if (l3) {
+        p(12, 4, 8, 7, K);
+        p(13, 5, 6, 5, '#949cab');
+        p(14, 6, 4, 3, '#2b1a1c');
     } });
     // 軸とベルトは、つながる向きごとに描く
     for (let mask = 0; mask < 16; mask++)
@@ -2455,8 +3056,10 @@ function makeArt(mk) {
 }
 // 地面の絵。マスの境目を少しゆらして、自然な形に見せる
 const RGB = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+// 広いので、16マス四方ずつ、見える所だけを描く
+exports.CHUNK = 16;
 function groundArt(mk, map, seed) {
-    const S = 16, c = mk(map_1.W * S, map_1.H * S), g = c.getContext('2d'), img = g.createImageData(map_1.W * S, map_1.H * S), d = img.data, w = map_1.W * S, kind = new Uint8Array(w * w);
+    const S = 16, w = map_1.W * S, N = exports.CHUNK * S, E = 4, M = N + 2 * E, kind = new Uint8Array(M * M);
     const noise = (k, cell) => {
         const n = Math.ceil(w / cell) + 2, v = new Int16Array(n * n);
         for (let y = 0; y < n; y++)
@@ -2465,67 +3068,74 @@ function groundArt(mk, map, seed) {
         return (x, y) => { const a = Math.floor(x / cell), b = Math.floor(y / cell), fx = (x % cell) / cell, fy = (y % cell) / cell, i = b * n + a; return (v[i] * (1 - fx) + v[i + 1] * fx) * (1 - fy) + (v[i + n] * (1 - fx) + v[i + n + 1] * fx) * fy; };
     };
     const nx = noise(1, 7), ny = noise(2, 7), big = noise(3, 40);
-    for (let y = 0; y < w; y++)
-        for (let x = 0; x < w; x++) {
-            const tx = Math.floor((x + (nx(x, y) - 128) / 26) / S), ty = Math.floor((y + (ny(x, y) - 128) / 26) / S);
-            kind[y * w + x] = map.terr[(0, map_1.inMap)(tx, ty) ? (0, map_1.at)(tx, ty) : (0, map_1.at)(Math.min(map_1.W - 1, x >> 4), Math.min(map_1.H - 1, y >> 4))];
-        }
-    const C = { grass: ['#7fae52', '#75a44b', '#6b9a46', '#8dbb5d'].map(RGB), water: ['#3d7eb3', '#4487bb', '#3876a9'].map(RGB), shallow: ['#6db3d2', '#7cc0db', '#61a7c8'].map(RGB), sand: ['#e0ca94', '#d6bd84', '#e9d6a6'].map(RGB), clay: ['#bd6c47', '#ad5f3c', '#cc7d57'].map(RGB), rock: ['#989ca4', '#8b8f98', '#a6aab2'].map(RGB) };
-    const list = [C.grass, C.water, C.shallow, C.sand, C.clay, C.rock], at2 = (x, y) => (x < 0 || y < 0 || x >= w || y >= w ? 255 : kind[y * w + x]), wet = (t) => t === data_1.T.water || t === data_1.T.shallow;
-    for (let y = 0; y < w; y++)
-        for (let x = 0; x < w; x++) {
-            const t = kind[y * w + x], n = (0, map_1.hash)(seed + 9, x, y) % 1000, b = big(x, y);
-            let col = list[t][0];
-            if (t === data_1.T.grass) {
-                col = b > 150 ? list[0][0] : b > 105 ? list[0][1] : list[0][2];
-                if (n < 18)
-                    col = list[0][3];
-                else if (n < 40)
-                    col = list[0][2];
+    let x0 = 0, y0 = 0;
+    const DARK = { 5: ['#6c707b', '#7d818b', '#bcc0c8'].map(RGB), 6: ['#4f7068', '#648a80', '#bcd4ca'].map(RGB), 7: ['#8d929e', '#a3a8b3', '#f0f2f6'].map(RGB), 8: ['#6b4a45', '#815d57', '#c4a6a0'].map(RGB) };
+    const C = { grass: ['#7fae52', '#75a44b', '#6b9a46', '#8dbb5d'].map(RGB), water: ['#3d7eb3', '#4487bb', '#3876a9'].map(RGB), shallow: ['#6db3d2', '#7cc0db', '#61a7c8'].map(RGB), sand: ['#e0ca94', '#d6bd84', '#e9d6a6'].map(RGB), clay: ['#bd6c47', '#ad5f3c', '#cc7d57'].map(RGB), rock: ['#989ca4', '#8b8f98', '#a6aab2'].map(RGB), copper: ['#86a096', '#5f9486', '#a3b8ae'].map(RGB), tin: ['#c3c7cf', '#d9dde5', '#b0b5bf'].map(RGB), iron: ['#a08480', '#a8604c', '#8c706d'].map(RGB) };
+    const list = [C.grass, C.water, C.shallow, C.sand, C.clay, C.rock, C.copper, C.tin, C.iron], at2 = (x, y) => (x < 0 || y < 0 || x >= w || y >= w ? 255 : kind[(y - y0) * M + x - x0]), wet = (t) => t === data_1.T.water || t === data_1.T.shallow;
+    return (cx, cy) => {
+        x0 = cx * N - E;
+        y0 = cy * N - E;
+        const c = mk(N, N), g = c.getContext('2d'), img = g.createImageData(N, N), d = img.data;
+        for (let v = 0; v < M; v++)
+            for (let u = 0; u < M; u++) {
+                const x = Math.max(0, Math.min(w - 1, u + x0)), y = Math.max(0, Math.min(w - 1, v + y0)), tx = Math.floor((x + (nx(x, y) - 128) / 26) / S), ty = Math.floor((y + (ny(x, y) - 128) / 26) / S);
+                kind[v * M + u] = map.terr[(0, map_1.inMap)(tx, ty) ? (0, map_1.at)(tx, ty) : (0, map_1.at)(Math.min(map_1.W - 1, x >> 4), Math.min(map_1.H - 1, y >> 4))];
             }
-            else if (n < 45)
-                col = list[t][1];
-            else if (n < 80)
-                col = list[t][2];
-            if (t === data_1.T.rock) {
-                const cr = (0, map_1.hash)(seed, x >> 3, y >> 3) % 7;
-                if (cr === 0 && ((x + y) & 7) === 0)
-                    col = list[5][1];
-                if (at2(x, y + 1) !== data_1.T.rock)
-                    col = RGB('#6c707b');
-                else if (at2(x, y + 2) !== data_1.T.rock)
-                    col = RGB('#7d818b');
-                else if (at2(x, y - 1) !== data_1.T.rock)
-                    col = RGB('#bcc0c8');
+        for (let y = cy * N; y < cy * N + N; y++)
+            for (let x = cx * N; x < cx * N + N; x++) {
+                const t = at2(x, y), n = (0, map_1.hash)(seed + 9, x, y) % 1000, b = big(x, y);
+                let col = list[t][0];
+                if (t === data_1.T.grass) {
+                    col = b > 150 ? list[0][0] : b > 105 ? list[0][1] : list[0][2];
+                    if (n < 18)
+                        col = list[0][3];
+                    else if (n < 40)
+                        col = list[0][2];
+                }
+                else if (n < 45)
+                    col = list[t][1];
+                else if (n < 80)
+                    col = list[t][2];
+                if (t >= data_1.T.rock) {
+                    const cr = (0, map_1.hash)(seed, x >> 3, y >> 3) % 7;
+                    if (cr === 0 && ((x + y) & 7) === 0)
+                        col = list[t][1];
+                    if (at2(x, y + 1) !== t)
+                        col = DARK[t][0];
+                    else if (at2(x, y + 2) !== t)
+                        col = DARK[t][1];
+                    else if (at2(x, y - 1) !== t)
+                        col = DARK[t][2];
+                }
+                if (t === data_1.T.clay && at2(x, y - 1) !== data_1.T.clay)
+                    col = list[4][2];
+                else if (t === data_1.T.clay && at2(x, y + 1) !== data_1.T.clay)
+                    col = RGB('#8f4a2d');
+                if (wet(t)) {
+                    let near = 9;
+                    for (let k = 1; k < 5; k++)
+                        if (!wet(at2(x, y - k)) || !wet(at2(x - k, y)) || !wet(at2(x + k, y)) || !wet(at2(x, y + k))) {
+                            near = k;
+                            break;
+                        }
+                    if (near === 1)
+                        col = RGB('#d7ecf2');
+                    else if (near < 4 && t === data_1.T.water)
+                        col = RGB('#5b9fc9');
+                    if (!wet(at2(x, y - 1)))
+                        col = RGB('#2f6592');
+                }
+                else if (wet(at2(x, y + 1)) && t < data_1.T.rock)
+                    col = RGB(t === data_1.T.clay ? '#8f4a2d' : t === data_1.T.sand ? '#b99f68' : '#55823a');
+                const i = ((y - cy * N) * N + x - cx * N) * 4;
+                d[i] = col[0];
+                d[i + 1] = col[1];
+                d[i + 2] = col[2];
+                d[i + 3] = 255;
             }
-            if (t === data_1.T.clay && at2(x, y - 1) !== data_1.T.clay)
-                col = list[4][2];
-            else if (t === data_1.T.clay && at2(x, y + 1) !== data_1.T.clay)
-                col = RGB('#8f4a2d');
-            if (wet(t)) {
-                let near = 9;
-                for (let k = 1; k < 5; k++)
-                    if (!wet(at2(x, y - k)) || !wet(at2(x - k, y)) || !wet(at2(x + k, y)) || !wet(at2(x, y + k))) {
-                        near = k;
-                        break;
-                    }
-                if (near === 1)
-                    col = RGB('#d7ecf2');
-                else if (near < 4 && t === data_1.T.water)
-                    col = RGB('#5b9fc9');
-                if (!wet(at2(x, y - 1)))
-                    col = RGB('#2f6592');
-            }
-            else if (wet(at2(x, y + 1)) && t !== data_1.T.rock)
-                col = RGB(t === data_1.T.clay ? '#8f4a2d' : t === data_1.T.sand ? '#b99f68' : '#55823a');
-            const i = (y * w + x) * 4;
-            d[i] = col[0];
-            d[i + 1] = col[1];
-            d[i + 2] = col[2];
-            d[i + 3] = 255;
-        }
-    g.putImageData(img, 0, 0);
-    return c;
+        g.putImageData(img, 0, 0);
+        return c;
+    };
 }
 
 },
@@ -2579,12 +3189,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.prefs = exports.rid = exports.LocalStore = exports.NS = void 0;
 // セーブの置き場所。今は端末の中だけ。後でネット上の置き場所を、同じ形(Store)で足す
 const config_1 = require("core/config.js");
+const sim_1 = require("core/sim.js");
 // 確認用: ?as=b を付けると、1台の中で別の人として動く
 const as = (new URLSearchParams(location.search).get('as') || '').replace(/[^a-z0-9]/g, '');
 exports.NS = as ? `${config_1.KEY}@${as}` : config_1.KEY;
 const BACKUPS = 10, BACKUP_MS = 5 * 60 * 1000;
+// 地図を広げた版から、置き場所を分けた。前の版のセーブは書きかえずに残し、読む時に移しかえる。'o:' が付く控えは前の版の物
+const OLDS = 'o:';
 class LocalStore {
-    k(id, slot) { return `${exports.NS}.w.${id}.${slot}`; }
+    k(id, slot) { return slot.startsWith(OLDS) ? `${exports.NS}.w.${id}.${slot.slice(2)}` : `${exports.NS}.w.${id}.2.${slot}`; }
     // 画面を閉じる瞬間にも間に合うように、待たずに書く
     saveNow(f) {
         const s = JSON.stringify(f), k = this.k(f.id, 'cur');
@@ -2606,9 +3219,9 @@ class LocalStore {
             this.backupNow(f);
         return true;
     }
-    index(id) { try {
-        const l = JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]');
-        return Array.isArray(l) ? l : [];
+    index(id, old = '') { try {
+        const l = JSON.parse(localStorage.getItem(this.k(id, old + 'list')) || '[]');
+        return Array.isArray(l) ? l.map(i => ({ ...i, slot: old + i.slot })) : [];
     }
     catch {
         return [];
@@ -2623,6 +3236,11 @@ class LocalStore {
     }
     // 端末の空きが足りない時は、ほかの世界の古い控えから消す。最新のセーブは消さない
     prune(keep) { for (const w of exports.prefs.worlds()) {
+        for (const i of this.index(w.id, OLDS).slice(w.id === keep ? 1 : 0))
+            try {
+                localStorage.removeItem(this.k(w.id, i.slot));
+            }
+            catch { /* なし */ }
         const l = this.index(w.id), n = w.id === keep ? 2 : 0;
         for (const i of l.slice(n))
             try {
@@ -2634,10 +3252,13 @@ class LocalStore {
         }
         catch { /* なし */ }
     } }
-    loadNow(id, slot = 'cur') {
+    // 前の版の画面でもっと遊んでいた時は、そちらの続きから始める
+    loadNow(id, slot = 'cur') { const f = this.read(id, slot); if (slot !== 'cur')
+        return f; const o = this.read(id, OLDS + 'cur'); return !f ? o : o && o.world.play > f.world.play ? o : f; }
+    read(id, slot) {
         try {
             const f = JSON.parse(localStorage.getItem(this.k(id, slot)) || 'null');
-            return f && f.v === 1 && f.world && Array.isArray(f.world.m) ? f : null;
+            return f && f.v === 1 && f.world && Array.isArray(f.world.m) ? ((0, sim_1.migrate)(f.world), f) : null;
         }
         catch {
             return null;
@@ -2645,8 +3266,14 @@ class LocalStore {
     }
     async load(id, slot) { return this.loadNow(id, slot) || (slot ? null : this.newest(id)); }
     async save(f) { return this.saveNow(f); }
-    async list(id) { return this.index(id); }
-    newest(id) { for (const i of this.index(id)) {
+    async list(id) { return this.all(id); }
+    all(id) { return [...this.index(id), ...this.index(id, OLDS).filter(i => { try {
+            return localStorage.getItem(this.k(id, i.slot)) !== null;
+        }
+        catch {
+            return false;
+        } })]; }
+    newest(id) { for (const i of this.all(id)) {
         const f = this.loadNow(id, i.slot);
         if (f)
             return f;
@@ -2681,6 +3308,14 @@ exports.prefs = {
         return [];
     } },
     note(f) { set('worlds', JSON.stringify([{ id: f.id, at: f.at, play: f.world.play, shared: !!f.shared }, ...exports.prefs.worlds().filter(w => w.id !== f.id)].slice(0, 12))); },
+    // 音の大きさ。0から100
+    get vol() { const v = { se: 60, env: 60, bgm: 60 }; try {
+        const o = JSON.parse(get('vol') || '{}');
+        for (const k of ['se', 'env', 'bgm'])
+            if (typeof o[k] === 'number' && o[k] >= 0 && o[k] <= 100)
+                v[k] = o[k];
+    }
+    catch { /* 初めの大きさ */ } return v; }, set vol(v) { set('vol', JSON.stringify(v)); },
     get zoom() { return +(get('zoom') || 0); }, set zoom(v) { set('zoom', String(v)); },
 };
 
@@ -2751,11 +3386,14 @@ class Renderer {
         this.art = art;
         this.mk = mk;
         this.font = font;
+        this.tiles = new Map();
         this.seed = -1;
         this.sorted = [];
     }
     setMap(sim) { if (this.seed === sim.w.seed)
-        return; this.seed = sim.w.seed; this.ground = (0, art_1.groundArt)(this.mk, sim.map, sim.w.seed); }
+        return; this.seed = sim.w.seed; this.tiles.clear(); this.ground = (0, art_1.groundArt)(this.mk, sim.map, sim.w.seed); }
+    tile(x, y) { const k = y * 99 + x; let c = this.tiles.get(k); if (!c)
+        this.tiles.set(k, c = this.ground(x, y)); return c; }
     draw(s) {
         const { g, art } = this, { sim, view: v, time } = s, k = v.k, S = 16 * k;
         this.setMap(sim);
@@ -2768,7 +3406,17 @@ class Renderer {
         const x0 = Math.max(0, Math.floor(-ox / S)), y0 = Math.max(0, Math.floor(-oy / S)), x1 = Math.min(map_1.W, Math.ceil((v.w - ox) / S)), y1 = Math.min(map_1.H, Math.ceil((v.h - oy) / S));
         if (x1 <= x0 || y1 <= y0)
             return;
-        g.drawImage(this.ground, x0 * 16, y0 * 16, (x1 - x0) * 16, (y1 - y0) * 16, ox + x0 * S, oy + y0 * S, (x1 - x0) * S, (y1 - y0) * S);
+        const a0 = Math.floor(x0 / art_1.CHUNK), b0 = Math.floor(y0 / art_1.CHUNK), a1 = Math.floor((x1 - 1) / art_1.CHUNK), b1 = Math.floor((y1 - 1) / art_1.CHUNK), C = art_1.CHUNK * S;
+        for (let b = b0; b <= b1; b++)
+            for (let a = a0; a <= a1; a++)
+                g.drawImage(this.tile(a, b), ox + a * C, oy + b * C, C, C);
+        // 次に見えそうな所を、1コマに1つだけ先に描いておく
+        ahead: for (let b = Math.max(0, b0 - 1); b <= Math.min(map_1.H / art_1.CHUNK - 1, b1 + 1); b++)
+            for (let a = Math.max(0, a0 - 1); a <= Math.min(map_1.W / art_1.CHUNK - 1, a1 + 1); a++)
+                if (!this.tiles.has(b * 99 + a)) {
+                    this.tile(a, b);
+                    break ahead;
+                }
         const put = (sp, x, y) => g.drawImage(sp.c, x, y, sp.w * k, sp.h * k);
         // 川の流れ
         g.fillStyle = '#8fc6e2';
@@ -2821,8 +3469,8 @@ class Renderer {
                 else if (o === data_1.O.tree)
                     this.sorted.push({ y: y + .95, f: () => { const hide = s.people.some(p => p.me && Math.abs(p.x - x - .5) < .75 && p.y < y + .9 && p.y > y - .9); if (hide)
                             g.globalAlpha = .5; put(h & 1 ? art.s.tree : art.s.tree2, px - 4 * k + sx, py - 16 * k); g.globalAlpha = 1; } });
-                else if (o === data_1.O.boulder)
-                    this.sorted.push({ y: y + .9, f: () => { put(art.s.boulder, px + sx, py - k); const st = sim.w.objs[i]; if (st && st[1] === 0 && st[0])
+                else if (o >= data_1.O.boulder)
+                    this.sorted.push({ y: y + .9, f: () => { put(o === data_1.O.boulder ? art.s.boulder : art.s[o === data_1.O.copper ? 'orecopper' : o === data_1.O.tin ? 'oretin' : 'oreiron'], px + sx, py - k); const st = sim.w.objs[i]; if (st && st[1] === 0 && st[0])
                             put(st[0] > 1 ? art.s.crack2 : art.s.crack1, px + sx, py + 3 * k); } });
             }
         for (const p of s.people)
@@ -2952,7 +3600,7 @@ class Renderer {
             put(art.s[(d.kind === 'site' ? 'bigwheel' : 'wheel') + (spin % 4) + lv], px, py);
             return;
         }
-        const sprite = d.kind === 'store' ? art.s['store' + lv] : m.b === 'kiln' ? art.s['kiln' + lv] : m.b === 'fire' ? art.s.fire : art.s[m.b + (pw && (0, sim_1.total)(m.out) < d.capOut ? Math.floor(s.time * (2 + pw / 20) * (1 + ((m.lv || 1) - 1) * .5)) % 4 : 0) + lv];
+        const sprite = d.kind === 'store' ? art.s['store' + lv] : m.b === 'kiln' ? art.s['kiln' + lv] : d.kind === 'burner' || d.kind === 'smelt' ? art.s[m.b + lv] : art.s[m.b + (pw && (d.kind === 'bellows' || (0, sim_1.total)(m.out) < d.capOut) ? Math.floor(s.time * (2 + pw / 20) * (1 + ((m.lv || 1) - 1) * .5)) % 4 : 0) + lv];
         const busy = sim.busy(m), top = py + d.h * S - (sprite.h - (m.b === 'fire' ? 0 : 2)) * k;
         this.sorted.push({ y: m.y + d.h - .1, f: () => {
                 put(sprite, px, top);
@@ -2971,18 +3619,56 @@ class Renderer {
                         }
                     }
                 }
+                if (m.b === 'pit' && busy) {
+                    g.globalAlpha = .7 + .2 * Math.sin(s.time * 7);
+                    g.fillStyle = '#e5502e';
+                    g.fillRect(px + 13 * k, top + 26 * k, 6 * k, 3 * k);
+                    for (let i = 0; i < 4; i++) {
+                        const t = (s.time * .35 + i / 4) % 1;
+                        g.globalAlpha = .55 * (1 - t);
+                        g.fillStyle = '#cfc9c4';
+                        const r = Math.round(3 + t * 5) * k;
+                        g.fillRect(px + Math.round(13 + Math.sin(t * 4 + i) * 4) * k, top + Math.round(6 - t * 20) * k, r, r);
+                    }
+                    g.globalAlpha = 1;
+                }
+                if (d.kind === 'smelt' && busy) {
+                    const big = m.b === 'blaston', q = .8 + .2 * Math.sin(s.time * 13);
+                    g.globalAlpha = q;
+                    if (big)
+                        g.drawImage(art.s.melt.c, px + 17 * k, top + 48 * k, 14 * k, 15 * k);
+                    else
+                        put(art.s.melt, px + 11 * k, top + 28 * k);
+                    g.fillStyle = '#ffd75e';
+                    g.fillRect(px + (big ? 15 : 10) * k, top + 2 * k, (big ? 18 : 12) * k, 2 * k);
+                    for (let i = 0; i < 4; i++) {
+                        const t = (s.time * .8 + i / 4) % 1;
+                        g.globalAlpha = 1 - t;
+                        g.fillStyle = i & 1 ? '#ffd75e' : '#f59a35';
+                        g.fillRect(px + Math.round((big ? 23 : 15) + Math.sin(i * 9 + Math.floor(s.time * .8 + i / 4) * 5) * 6) * k, top - Math.round(t * 14) * k, 2 * k, 2 * k);
+                    }
+                    g.globalAlpha = 1;
+                }
                 if (m.b === 'fire' && (busy || m.fuel > 0))
                     put(art.s['flame' + (Math.floor(s.time * 7) & 1)], px + 3 * k, top + 3 * k);
             } });
         if (busy)
-            over.push(() => { const v = m.b === 'fire' || m.b === 'kiln' ? m.p / d.time : m.p / (d.time * 100); this.bar(px + 3 * k, py + d.h * S + k, d.w * S - 6 * k, v, k); });
+            over.push(() => { const v = d.kind === 'burner' ? m.p / d.time : m.p / ((d.kind === 'smelt' ? data_1.MELTS[m.r].time : d.time) * 100); this.bar(px + 3 * k, py + d.h * S + k, d.w * S - 6 * k, v, k); });
         // 困っている時の吹き出し
         let need = '';
         if (d.kind === 'maker')
-            need = !pw ? 'power' : (0, sim_1.total)(m.out) >= d.capOut ? d.item : '';
-        if (d.kind === 'burner' && m.in.clay && !busy)
+            need = !pw ? 'power' : (0, sim_1.total)(m.out) >= d.capOut ? (0, sim_1.itemOf)(m) : '';
+        if (d.kind === 'bellows' && !pw)
+            need = 'power';
+        if (d.kind === 'smelt' && !busy && ((0, sim_1.total)(m.in) || (0, sim_1.total)(m.out))) {
+            const c = data_1.MELTS[m.r], lack = Object.keys(c.cost).find(i => (m.in[i] || 0) < c.cost[i]);
+            need = (0, sim_1.total)(m.out) + c.n > d.capOut ? c.to : lack || (d.power ? 'power' : 'wind');
+        }
+        if (m.b === 'pit' && !busy && (0, sim_1.total)(m.out))
+            need = 'charcoal';
+        if (d.kind === 'burner' && !d.self && m.in.clay && !busy)
             need = (0, sim_1.total)(m.out) >= d.capOut ? 'brick' : m.b === 'fire' ? 'twig' : 'log';
-        if (d.kind === 'burner' && !need && !busy && (0, sim_1.total)(m.out))
+        if (d.kind === 'burner' && !d.self && !need && !busy && (0, sim_1.total)(m.out))
             need = 'brick';
         if (need)
             over.push(() => { const bx = px + (d.w * S) / 2 - 9 * k, by = top - 15 * k + Math.round(Math.sin(s.time * 4)) * k; g.fillStyle = '#2b2433'; g.fillRect(bx + k, by, 16 * k, 17 * k); g.fillRect(bx, by + k, 18 * k, 15 * k); g.fillRect(bx + 7 * k, by + 17 * k, 4 * k, 2 * k); g.fillStyle = need === 'power' || (0, sim_1.total)(m.out) < d.capOut && need !== 'brick' ? '#ffd9c9' : '#fff7df'; g.fillRect(bx + k, by + k, 16 * k, 15 * k); put(art.icons[need], bx + 3 * k, by + 2 * k); });
@@ -3007,12 +3693,12 @@ class Renderer {
         if (!d)
             return;
         // 置ける地面を光らせる
-        const want = d.on === 'rock' ? data_1.T.rock : d.on === 'clay' ? data_1.T.clay : d.on === 'water' ? data_1.T.water : -1;
+        const want = d.on === 'rock' ? data_1.T.rock : d.on === 'clay' ? data_1.T.clay : d.on === 'water' ? data_1.T.water : d.on === 'ore' ? 99 : -1;
         if (want >= 0) {
             const a = .16 + .1 * Math.sin(time * 4);
             for (let y = Math.max(0, Math.floor(-oy / S)); y < Math.min(map_1.H, (v.h - oy) / S); y++)
                 for (let x = Math.max(0, Math.floor(-ox / S)); x < Math.min(map_1.W, (v.w - ox) / S); x++)
-                    if ((0, map_1.inMap)(x, y) && s.sim.map.terr[(0, map_1.at)(x, y)] === want && !s.sim.grid[(0, map_1.at)(x, y)])
+                    if ((0, map_1.inMap)(x, y) && (want === 99 ? !!data_1.ORE[s.sim.map.terr[(0, map_1.at)(x, y)]] : s.sim.map.terr[(0, map_1.at)(x, y)] === want) && !s.sim.grid[(0, map_1.at)(x, y)])
                         cell(x, y, `rgba(255,240,150,${a})`);
         }
         if (data_1.LINE.has(h.b)) {
@@ -3045,7 +3731,7 @@ class Renderer {
         }
         if (h.x < 0)
             return;
-        const sp = h.b === 'bigwheel' ? art.s.site : h.b === 'wheel' ? art.s.wheel0 : art.s[h.b] || art.s[h.b + '0'];
+        const sp = d.kind === 'site' ? art.s.site : h.b === 'wheel' ? art.s.wheel0 : art.s[h.b] || art.s[h.b + '0'];
         for (let y = 0; y < d.h; y++)
             for (let x = 0; x < d.w; x++)
                 cell(h.x + x, h.y + y, h.ok ? 'rgba(120,230,120,.45)' : 'rgba(230,60,50,.5)');
@@ -3086,6 +3772,7 @@ exports.Renderer = Renderer;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.newRoom = exports.Party = void 0;
 // 友だちと遊ぶ係。親を1人に決め、親が操作に順番を付けて配る。全員が同じ計算をする
+const map_1 = require("core/map.js");
 const cmd_1 = require("core/cmd.js");
 const config_1 = require("core/config.js");
 const chat_1 = require("app/chat.js");
@@ -3463,12 +4150,12 @@ class Party {
                 return;
             case 'p': {
                 const h = this.hi.get(slot), x = Number(m.x), y = Number(m.y);
-                if (!h || !(x >= 0 && x <= 64 && y >= 0 && y <= 64))
+                if (!h || !(x >= 0 && x <= map_1.W && y >= 0 && y <= map_1.H))
                     return;
                 const o = this.mates.get(slot);
                 const dir = 'udlr'.includes(String(m.d)) ? String(m.d) : 'd';
                 const n = o || { slot, pid: h.pid, name: h.name, x, y, tx: x, ty: y, dir, moving: false, step: 0, swing: 0, seen: 0 };
-                Object.assign(n, { tx: x, ty: y, dir, moving: !!m.m, tool: m.o === 'axe' || m.o === 'hammer' ? m.o : undefined, seen: Date.now() });
+                Object.assign(n, { tx: x, ty: y, dir, moving: !!m.m, tool: m.o === 'axe' || m.o === 'hammer' || m.o === 'pick' ? m.o : undefined, seen: Date.now() });
                 if (m.s)
                     n.swing = 1;
                 if (Math.hypot(n.x - x, n.y - y) > 4) {
@@ -3529,13 +4216,15 @@ function clean(c, p) {
         case 'line': return own(data_1.BUILDS, o.b) && Array.isArray(o.t) && o.t.length <= 200 && o.t.every(q => Array.isArray(q) && q.length === 3 && q.every(v => int(v))) ? { k: 'line', p, b: o.b, t: o.t } : null;
         case 'remove': return Array.isArray(o.ids) && o.ids.length <= 500 && o.ids.every(v => int(v, 0)) ? { k: 'remove', p, ids: o.ids } : null;
         case 'up': return int(o.id, 0) && int(o.lv, 2, 9) ? { k: 'up', p, id: o.id, lv: o.lv } : null;
+        case 'pump': return int(o.id, 0) ? { k: 'pump', p, id: o.id } : null;
+        case 'set': return int(o.id, 0) && own(data_1.MELTS, o.r) ? { k: 'set', p, id: o.id, r: o.r } : null;
         case 'put':
         case 'take': return own(data_1.ITEMS, o.item) && int(o.id, 0) && int(o.n, 1) ? { k: o.k, p, id: o.id, item: o.item, n: o.n } : null;
         case 'join': return typeof o.name === 'string' ? { k: 'join', p, name: o.name.slice(0, 8) } : null;
     }
     return null;
 }
-const okWorld = (w) => { const o = w; return !!o && o.v === 1 && typeof o.seed === 'number' && typeof o.tick === 'number' && Array.isArray(o.m) && o.m.every((m) => m && own(data_1.BUILDS, m.b) && (m.lv === undefined || int(m.lv, 1, 9))) && !!o.players && !!o.objs && !!o.stats; };
+const okWorld = (w) => { const o = w; return !!o && o.v === 2 && typeof o.seed === 'number' && typeof o.tick === 'number' && Array.isArray(o.m) && o.m.every((m) => m && own(data_1.BUILDS, m.b) && (m.lv === undefined || int(m.lv, 1, 9)) && (data_1.BUILDS[m.b].kind !== 'smelt' || own(data_1.MELTS, m.r))) && !!o.players && !!o.objs && !!o.stats; };
 exports.okWorld = okWorld;
 
 },
@@ -4123,9 +4812,12 @@ function away(sim, elapsedMs) {
         full: w.m.some(m => m.b === 'store' && data_1.ITEM_IDS.some(i => sim.room(m, i) <= 0)),
         noFuel: w.m.some(m => m.b === 'kiln' && !m.fuel && !m.p && !!m.in.clay) };
 }
-const belts = (s) => { let n = 0; for (const m of s.w.m)
+const belts = (s) => { let n = 0; for (const m of s.w.m) {
     if (m.it)
-        n += m.id; return n; };
+        n += m.id;
+    if (m.air !== undefined && m.air < 540)
+        n += (m.air + 1) * 7;
+} return n; };
 function reps(m, s) {
     const d = (0, data_1.defOf)(m);
     let k = 1e9;
@@ -4142,13 +4834,398 @@ function reps(m, s) {
                 lim(m.in[i] || 0, s.in[i] || 0, d.needs[i]);
     }
     else {
-        lim(m.in?.clay || 0, s.in.clay || 0, d.capIn || 1e9);
+        for (const i of data_1.ITEM_IDS)
+            if (s.in[i] || m.in?.[i])
+                lim(m.in[i] || 0, s.in[i] || 0, d.capIn || 1e9);
         lim((0, sim_1.total)(m.out), (0, sim_1.total)(s.out), d.capOut || 1e9);
         if (m.fuel !== undefined)
             lim(m.fuel, s.fuel, 1e9);
     }
     return k;
 }
+
+},
+"app/sound.js"(require,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Sound = void 0;
+// 音を鳴らす係。iPhoneは最初に画面を触るまで鳴らせないので、触るたびに確かめる
+const synth_1 = require("app/synth.js");
+class Sound {
+    constructor(vol) {
+        this.vol = vol;
+        this.ctx = null;
+        this.hidden = false;
+        this.bufs = new Map();
+        this.loops = new Map();
+        this.want = {};
+        this.bar = 0;
+        this.next = 0;
+        this.lastT = -1;
+        this.stuck = 0;
+        this.lastPlay = new Map();
+        this.tried = 0;
+    }
+    // 指が触れた時に呼ぶ。ここでだけ、音を始められる
+    touch() {
+        if (this.hidden)
+            return;
+        const C = window;
+        const Ctx = C.AudioContext || C.webkitAudioContext;
+        if (!Ctx)
+            return;
+        // 動いているはずなのに時計が進んでいない時は、作り直す(ほかのアプリから戻ったあとに起きることがある)
+        if (this.ctx && this.ctx.state === 'running') {
+            const n = performance.now();
+            if (n - this.stuck > 1500) {
+                if (this.ctx.currentTime === this.lastT)
+                    this.drop();
+                else
+                    this.lastT = this.ctx.currentTime;
+                this.stuck = n;
+            }
+        }
+        if (this.ctx && this.ctx.state === 'closed')
+            this.drop();
+        if (!this.ctx) {
+            try {
+                const a = navigator.audioSession;
+                if (a)
+                    a.type = 'ambient';
+            }
+            catch { /* 選べない端末 */ }
+            try {
+                this.ctx = new Ctx();
+            }
+            catch {
+                return;
+            }
+            this.wire();
+            this.stuck = performance.now();
+            this.lastT = -1;
+        }
+        if (this.ctx.state !== 'running')
+            void this.ctx.resume().catch(() => { });
+    }
+    drop() { try {
+        void this.ctx?.close();
+    }
+    catch { /* 済み */ } this.ctx = null; this.loops.clear(); this.bufs.clear(); this.next = 0; }
+    wire() {
+        const c = this.ctx, comp = c.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.ratio.value = 6;
+        comp.connect(c.destination);
+        this.bus = {};
+        for (const k of ['se', 'env', 'bgm']) {
+            const g = c.createGain();
+            g.connect(comp);
+            this.bus[k] = g;
+        }
+        this.apply();
+    }
+    apply() { if (!this.ctx)
+        return; const f = (v) => (v / 100) ** 1.6; this.bus.se.gain.value = f(this.vol.se) * .9; this.bus.env.gain.value = f(this.vol.env) * .8; this.bus.bgm.gain.value = f(this.vol.bgm) * .7; }
+    set(v) { this.vol = v; this.apply(); }
+    buf(k, make) { let b = this.bufs.get(k); if (!b) {
+        const x = make();
+        b = this.ctx.createBuffer(1, x.length, synth_1.RATE);
+        b.getChannelData(0).set(x);
+        this.bufs.set(k, b);
+    } return b; }
+    get on() { return !!this.ctx && this.ctx.state === 'running' && !this.hidden; }
+    play(k, v = 1, gap = 40) {
+        if (!this.on || !this.vol.se || !synth_1.SFX[k])
+            return;
+        const n = performance.now();
+        if (n - (this.lastPlay.get(k) || -1e9) < gap)
+            return;
+        this.lastPlay.set(k, n);
+        const c = this.ctx, s = c.createBufferSource(), g = c.createGain();
+        s.buffer = this.buf(k, synth_1.SFX[k]);
+        s.playbackRate.value = .94 + Math.random() * .12;
+        g.gain.value = v;
+        s.connect(g);
+        g.connect(this.bus.se);
+        s.start();
+    }
+    // まわりの音の大きさ。0から1
+    around(w) { this.want = w; }
+    // 毎コマ呼ぶ
+    tick(dt) {
+        if (!this.on)
+            return;
+        const c = this.ctx;
+        if (this.vol.env)
+            for (const k of Object.keys(synth_1.LOOP)) {
+                const w = Math.min(1, this.want[k] || 0);
+                let l = this.loops.get(k);
+                if (!l) {
+                    if (w < .02)
+                        continue;
+                    const s = c.createBufferSource(), g = c.createGain();
+                    s.buffer = this.buf('~' + k, synth_1.LOOP[k]);
+                    s.loop = true;
+                    g.gain.value = 0;
+                    s.connect(g);
+                    g.connect(this.bus.env);
+                    s.start(0, Math.random() * s.buffer.duration);
+                    l = { s, g, v: 0, quiet: 0 };
+                    this.loops.set(k, l);
+                }
+                l.v += (w - l.v) * Math.min(1, dt * 2.5);
+                l.g.gain.value = l.v;
+                l.quiet = l.v < .01 ? l.quiet + dt : 0;
+                if (l.quiet > 3) {
+                    l.s.stop();
+                    this.loops.delete(k);
+                }
+            }
+        else if (this.loops.size) {
+            for (const l of this.loops.values())
+                l.s.stop();
+            this.loops.clear();
+        }
+        if (!this.vol.bgm) {
+            this.next = 0;
+            return;
+        }
+        if (this.next < c.currentTime)
+            this.next = c.currentTime + (this.tried++ ? .4 : 2);
+        if (this.next - c.currentTime < 1) {
+            for (const n of (0, synth_1.song)(this.bar)) {
+                const s = c.createBufferSource(), g = c.createGain();
+                s.buffer = this.buf('*' + n.k, synth_1.VOICE[n.k]);
+                s.playbackRate.value = n.hz / synth_1.BASE;
+                g.gain.value = n.v;
+                s.connect(g);
+                g.connect(this.bus.bgm);
+                s.start(this.next + n.t);
+            }
+            this.bar++;
+            this.next += synth_1.BAR;
+        }
+    }
+    hide(on) { this.hidden = on; if (!this.ctx)
+        return; if (on)
+        void this.ctx.suspend().catch(() => { });
+    else {
+        this.lastT = -1;
+        void this.ctx.resume().catch(() => { });
+    } }
+}
+exports.Sound = Sound;
+
+},
+"app/synth.js"(require,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SONG = exports.BAR = exports.VOICE = exports.BASE = exports.LOOP = exports.SFX = exports.RATE = void 0;
+exports.song = song;
+// 音をすべて計算で作る。音の素材ファイルは使わない。曲もここで組み立てた物で、ほかの曲を写していない
+const map_1 = require("core/map.js");
+exports.RATE = 22050;
+const len = (sec) => new Float32Array(Math.floor(sec * exports.RATE)), TAU = Math.PI * 2;
+const noise = (k) => { let s = (0, map_1.hash)(k, 7, 7) | 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 2147483648 - 1; }; };
+const env = (t, a, d) => (t < 0 ? 0 : t < a ? t / a : Math.exp(-(t - a) / d));
+// 低い所だけを通す
+const low = (x, hz) => { const a = 1 - Math.exp((-TAU * hz) / exports.RATE); let y = 0; for (let i = 0; i < x.length; i++) {
+    y += a * (x[i] - y);
+    x[i] = y;
+} return x; };
+const high = (x, hz) => { const c = low(x.slice(), hz); for (let i = 0; i < x.length; i++)
+    x[i] -= c[i]; return x; };
+const mix = (o, x, at, v, wrap = false) => { const s = Math.floor(at * exports.RATE); for (let i = 0; i < x.length; i++) {
+    let j = s + i;
+    if (j >= o.length) {
+        if (!wrap)
+            break;
+        j %= o.length;
+    }
+    o[j] += x[i] * v;
+} return o; };
+// 一番大きい所をそろえ、始まりと終わりのプツッという音を消す
+const fit = (x, peak, loop = false) => { let m = 1e-9; for (const v of x)
+    m = Math.max(m, Math.abs(v)); const n = Math.min(x.length >> 1, 80); for (let i = 0; i < x.length; i++) {
+    x[i] *= peak / m;
+    if (!loop) {
+        if (i < n)
+            x[i] *= Math.min(1, (i + 4) / n);
+        if (i > x.length - n)
+            x[i] *= (x.length - i) / n;
+    }
+} return x; };
+const tone = (sec, f, a, d, harm = [1]) => { const o = len(sec); let ph = 0; for (let i = 0; i < o.length; i++) {
+    const t = i / exports.RATE;
+    ph += (TAU * f(t)) / exports.RATE;
+    let v = 0;
+    for (let h = 0; h < harm.length; h++)
+        v += harm[h] * Math.sin(ph * (h + 1));
+    o[i] = v * env(t, a, d);
+} return o; };
+const hiss = (sec, k, a, d) => { const o = len(sec), n = noise(k); for (let i = 0; i < o.length; i++)
+    o[i] = n() * env(i / exports.RATE, a, d); return o; };
+// 終わりと始まりがつながるように、重ねて輪にする
+const ring = (x, over) => { const n = Math.floor(over * exports.RATE), o = x.slice(0, x.length - n); for (let i = 0; i < n; i++) {
+    const q = i / n;
+    o[i] = x[i] * Math.sqrt(q) + x[x.length - n + i] * Math.sqrt(1 - q);
+} return o; };
+const wood = (hz, k) => mix(tone(.16, t => hz * (1 + .5 * Math.exp(-t * 60)), .001, .03, [1, .4, .25]), low(hiss(.06, k, .001, .012), 2600), 0, .9);
+const stone = (hz, k) => { const o = tone(.2, () => hz, .001, .03, [1, 0, .3]); mix(o, tone(.2, () => hz * 1.52, .001, .022), 0, .6); return mix(o, high(hiss(.09, k, .001, .014), 1200), 0, .9); };
+const bell = (hz, d, sec = d * 4) => { const o = tone(sec, () => hz, .003, d); mix(o, tone(sec, () => hz * 2.01, .002, d * .5), 0, .35); return mix(o, tone(sec, () => hz * 3.99, .001, d * .22), 0, .16); };
+const seq = (sec, notes, d) => { const o = len(sec); for (const [t, hz, v] of notes)
+    mix(o, bell(hz, d), t, v); return o; };
+exports.SFX = {
+    pick: () => fit(tone(.11, t => 420 + 2600 * t, .004, .035, [1, .2]), .5),
+    grass: () => fit(high(hiss(.12, 3, .02, .03), 1500), .35),
+    chop: () => fit(wood(170, 1), .75), rock: () => fit(stone(900, 2), .55),
+    clay: () => fit(low(hiss(.16, 4, .02, .04), 700), .6),
+    craft: () => { const o = len(.34); mix(o, wood(260, 5), 0, 1); mix(o, wood(320, 6), .11, .9); mix(o, bell(784, .05), .2, .5); return fit(o, .6); },
+    build: () => { const o = len(.42); mix(o, wood(110, 7), 0, 1); mix(o, low(hiss(.3, 8, .002, .07), 500), 0, .9); mix(o, wood(190, 9), .14, .6); return fit(o, .8); },
+    up: () => fit(seq(.95, [[0, 523, .8], [.09, 659, .8], [.18, 784, .9], [.27, 1047, 1]], .16), .6),
+    goal: () => fit(seq(1.9, [[0, 587, .8], [.14, 740, .8], [.28, 880, .9], [.5, 1175, 1], [.5, 740, .5]], .34), .6),
+    open: () => fit(tone(.07, t => 520 + 900 * t, .003, .02), .3),
+    put: () => { const o = len(.2); mix(o, wood(230, 10), 0, 1); mix(o, wood(280, 11), .06, .7); return fit(o, .5); },
+    no: () => fit(tone(.2, t => (t < .09 ? 233 : 196), .004, .08, [1, .3, .15]), .4),
+    remove: () => fit(tone(.22, t => 520 - 1500 * t, .004, .07, [1, .25]), .45),
+    talk: () => fit(seq(.4, [[0, 880, .9], [.08, 1319, .7]], .06), .45),
+    pump: () => { const o = hiss(.5, 12, .16, .1); return fit(low(o, 900), .6); },
+};
+// 鳴り続ける音
+exports.LOOP = {
+    river: () => { const n = noise(21), x = len(7); for (let i = 0; i < x.length; i++)
+        x[i] = n(); const a = high(low(x.slice(), 900), 160), b = high(low(x, 2600), 1300); for (let i = 0; i < a.length; i++) {
+        const t = i / exports.RATE;
+        a[i] = a[i] * (.8 + .2 * Math.sin(t * 1.9)) + b[i] * .3 * (.6 + .4 * Math.sin(t * 3.1 + 1));
+    } return fit(ring(a, 1), .5, true); },
+    wheel: () => { const o = len(3); for (let i = 0; i < 6; i++)
+        mix(o, low(hiss(.4, 30 + i, .08, .09), 1100), i * .5, .6 + (i % 3) * .12, true); for (const [t, f] of [[.35, 210], [1.85, 190]])
+        mix(o, tone(.42, q => f + 46 * Math.sin(q * 9), .12, .11, [1, .5, .5, .25]), t, .16, true); return fit(o, .5, true); },
+    crusher: () => { const o = len(2); for (let i = 0; i < 4; i++) {
+        mix(o, tone(.2, t => 95 * (1 + Math.exp(-t * 50)), .001, .05), i * .5, .9, true);
+        mix(o, stone(700 + i * 60, 40 + i), i * .5, .3, true);
+    } return fit(o, .6, true); },
+    saw: () => { const o = len(2); for (let i = 0; i < 2; i++) {
+        const h = hiss(.9, 50 + i, .25, .3);
+        for (let j = 0; j < h.length; j++)
+            h[j] *= .6 + .4 * Math.sin((j / exports.RATE) * TAU * 38);
+        mix(o, high(low(h, 3200), 500), i, .8, true);
+    } return fit(o, .4, true); },
+    fire: () => { const n = noise(60), x = len(5); for (let i = 0; i < x.length; i++)
+        x[i] = n(); const a = low(x, 260), r = noise(61); for (let i = 0; i < 46; i++)
+        mix(a, high(hiss(.03, 70 + i, .001, .004 + .004 * Math.abs(r())), 1400), Math.abs(r()) * 4.9, .22 + .3 * Math.abs(r())); return fit(ring(a, .6), .5, true); },
+    bellows: () => { const o = len(2.4); mix(o, low(hiss(1.1, 90, .45, .25), 800), 0, 1, true); mix(o, high(low(hiss(.9, 91, .35, .2), 1800), 500), 1.2, .5, true); return fit(o, .45, true); },
+};
+// ---- 曲 ----
+// 楽器は2つ。はじく音と、のばす音。高さは再生する速さで変える(もとは261.6Hz)
+exports.BASE = 261.63;
+exports.VOICE = {
+    pluck: () => fit(tone(2.2, () => exports.BASE, .004, .5, [1, .42, .2, .1, .05]), .8),
+    pad: () => { const o = len(5); for (const [d, v] of [[1, 1], [1.004, .8], [2, .25], [.5, .5]]) {
+        let ph = 0;
+        for (let i = 0; i < o.length; i++) {
+            const t = i / exports.RATE;
+            ph += (TAU * exports.BASE * d) / exports.RATE;
+            o[i] += v * Math.sin(ph) * Math.min(1, t / 1.1) * Math.min(1, (5 - t) / 1.8);
+        }
+    } return fit(o, .6); },
+};
+exports.BAR = 3.2, exports.SONG = 40; // 1小節の秒数。32小節ひいて、8小節休む
+const deg = (n) => { const s = [0, 2, 4, 7, 9], o = Math.floor(n / 5), i = ((n % 5) + 5) % 5; return exports.BASE * 1.12246 * Math.pow(2, o + s[i] / 12); };
+const CHORD = [[0, 4, 7], [-3, 0, 4], [-7, -3, 0], [0, 4, 7], [-3, 0, 4], [-10, -5, -3], [-5, 2, 7], [0, 4, 7]]; // 半音の数
+function song(bar) {
+    const b = bar % exports.SONG;
+    if (b >= 32)
+        return [];
+    const o = [], c = CHORD[b % 8], root = exports.BASE * 1.12246, hz = (n) => root * Math.pow(2, n / 12), round = Math.floor(bar / exports.SONG), part = b >> 3;
+    for (const n of c)
+        o.push({ t: 0, hz: hz(n - 12), v: .3, k: 'pad' });
+    if (part > 0)
+        o.push({ t: 0, hz: hz(c[0] - 12), v: .5, k: 'pluck' });
+    if (part > 1)
+        o.push({ t: exports.BAR / 2, hz: hz(c[1] - 12), v: .3, k: 'pluck' });
+    // 旋律。4小節のかたまりをくり返し、最後だけ変える
+    const seed = 100 + (part === 2 ? 50 : 0) + (round % 3) * 7, q = b % 8 === 7 ? 90 : b % 4;
+    let at = 5 + ((0, map_1.hash)(seed, q, 0) % 3) + (part === 2 ? 2 : 0);
+    if (part > 0 || b % 2 === 0)
+        for (let i = 0; i < 8; i++) {
+            const r = (0, map_1.hash)(seed, q, i + 1) % 100;
+            if (i % 2 ? r < 72 : r < 34)
+                continue;
+            at = Math.max(3, Math.min(12, at + ((0, map_1.hash)(seed, q, i + 20) % 5) - 2));
+            o.push({ t: (i * exports.BAR) / 8, hz: b % 8 === 7 && i > 3 ? deg(5) : deg(at), v: i % 4 ? .42 : .55, k: 'pluck' });
+        }
+    return o;
+}
+
+},
+"app/atlas.js"(require,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Atlas = void 0;
+// 全体の地図。1マスを4点で描く。地面と木は1回だけ描いて、建物と人だけを描き直す
+const data_1 = require("core/data.js");
+const map_1 = require("core/map.js");
+const P = 4;
+class Atlas {
+    constructor(mk) {
+        this.mk = mk;
+        this.size = map_1.W * P;
+        this.base = null;
+        this.seed = -1;
+        this.key = { me: '#ffe14d', mate: '#ff8fd0', mach: '#ffa93b', goal: '#ffffff', copper: '#2fa98c', tin: '#f1f4fb', iron: '#a8433a', rock: '#8d8a99', clay: '#c9683f' };
+    }
+    ground(s) {
+        const c = this.mk(this.size, this.size), g = c.getContext('2d'), C = { [data_1.T.grass]: '#7cab4d', [data_1.T.water]: '#3b7db6', [data_1.T.shallow]: '#7dc0d8', [data_1.T.sand]: '#dcc78e', [data_1.T.clay]: this.key.clay, [data_1.T.rock]: this.key.rock, [data_1.T.copper]: this.key.copper, [data_1.T.tin]: this.key.tin, [data_1.T.iron]: this.key.iron };
+        for (let y = 0; y < map_1.H; y++)
+            for (let x = 0; x < map_1.W; x++) {
+                const i = (0, map_1.at)(x, y);
+                g.fillStyle = C[s.map.terr[i]];
+                g.fillRect(x * P, y * P, P, P);
+                if (s.map.obj[i] === data_1.O.tree) {
+                    g.fillStyle = '#44762f';
+                    g.fillRect(x * P, y * P, P, P);
+                    g.fillStyle = '#5a9140';
+                    g.fillRect(x * P + 1, y * P, 2, 2);
+                }
+            }
+        return c;
+    }
+    draw(g, s, people, mark) {
+        if (!this.base || this.seed !== s.w.seed) {
+            this.base = this.ground(s);
+            this.seed = s.w.seed;
+        }
+        g.drawImage(this.base, 0, 0);
+        for (const m of s.w.m) {
+            const d = data_1.BUILDS[m.b];
+            if (data_1.LINE.has(m.b)) {
+                g.fillStyle = m.b === 'bridge' ? '#b98552' : '#5a3f2a';
+                g.fillRect(m.x * P + 1, m.y * P + 1, P - 2, P - 2);
+                if (m.b === 'bridge')
+                    g.fillRect(m.x * P, m.y * P, P, P);
+                continue;
+            }
+            g.fillStyle = '#2b2433';
+            g.fillRect(m.x * P - 1, m.y * P - 1, d.w * P + 2, d.h * P + 2);
+            g.fillStyle = this.key.mach;
+            g.fillRect(m.x * P, m.y * P, d.w * P, d.h * P);
+        }
+        const dot = (x, y, r, c) => { g.fillStyle = '#2b2433'; g.beginPath(); g.arc(x * P, y * P, r + 3, 0, 7); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(x * P, y * P, r, 0, 7); g.fill(); };
+        if (mark) {
+            g.strokeStyle = '#2b2433';
+            g.lineWidth = 7;
+            g.beginPath();
+            g.arc(mark.x * P, mark.y * P, 11, 0, 7);
+            g.stroke();
+            g.strokeStyle = this.key.goal;
+            g.lineWidth = 4;
+            g.beginPath();
+            g.arc(mark.x * P, mark.y * P, 11, 0, 7);
+            g.stroke();
+        }
+        for (const p of people)
+            dot(p.x, p.y, p.me ? 8 : 7, p.me ? this.key.me : this.key.mate);
+    }
+}
+exports.Atlas = Atlas;
 
 },
 "app/walker.js"(require,exports){"use strict";
