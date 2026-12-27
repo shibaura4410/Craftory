@@ -317,7 +317,7 @@ class App {
     this.closeSheet(); this.closeChat(); this.w.stop(); this.stick = null; this.mapOn = true; this.snd.play('open'); const el = $('map'), c = mk(this.atlas.size, this.atlas.size); this.mapBox = c; c.className = 'atlas';
     c.addEventListener('click', e => { const r = c.getBoundingClientRect(); this.goTo(Math.floor(((e.clientX - r.left) / r.width) * W), Math.floor(((e.clientY - r.top) / r.height) * H)); });
     const key = (color: string, t: string) => h('span', {}, h('i', { style: `background:${color}` }), t), C = this.atlas.key;
-    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, '地図'), h('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), h('div', { class: 'frame' }, c), h('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.rock, '石'), key(C.clay, '粘土')), h('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
+    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, '地図'), h('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), h('div', { class: 'frame' }, c), h('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, this.mark ? key(C.goal, '次に行く所') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.rock, '石'), key(C.clay, '粘土')), h('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
     el.hidden = false; this.drawMap();
   }
   closeMap() { if (!this.mapOn) return; this.mapOn = false; this.mapBox = null; $('map').hidden = true; $('map').replaceChildren(); }

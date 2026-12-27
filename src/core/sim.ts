@@ -344,7 +344,7 @@ export class Sim {
         if (fast || d.power || this.w.tick % 5 === 0) this.eject(m);
       } else if (d.kind === 'bellows') {
         const r = this.net.get(m.id) || 0; if (!r) continue; m.p! += r; if (m.p! < 100) continue; m.p! -= 100; let hit = false;
-        for (const [x, y] of this.around(m)) { const n = this.machineAt(x, y); if (n && n.air !== undefined && !BUILDS[n.b].power && n.air < AIR_MAX) { n.air++; hit = true; } } if (hit) this.stat('auto.air');
+        for (const [x, y] of this.around(m)) { const n = this.machineAt(x, y); if (n && n.air !== undefined && !BUILDS[n.b].power) { hit = true; if (n.air < AIR_MAX) n.air++; } } if (hit) this.stat('auto.air');
       }
     }
   }

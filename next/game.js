@@ -771,7 +771,7 @@ class App {
         const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
         return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。右上の「話す」で、文字を送り合えます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), ...this.volBlock(), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
                 ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 3662278b`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.reopen() }, '開き直す（新しい版にする）'))]];
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 51a4bc9e`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.reopen() }, '開き直す（新しい版にする）'))]];
     }
     volBlock() {
         const LV = [['切', 0], ['小', 30], ['中', 60], ['大', 100]], names = [['se', '効果音'], ['env', '機械と川の音'], ['bgm', 'BGM']], box = (0, dom_1.h)('div', { id: 'vols' });
@@ -802,7 +802,7 @@ class App {
         c.className = 'atlas';
         c.addEventListener('click', e => { const r = c.getBoundingClientRect(); this.goTo(Math.floor(((e.clientX - r.left) / r.width) * map_1.W), Math.floor(((e.clientY - r.top) / r.height) * map_1.H)); });
         const key = (color, t) => (0, dom_1.h)('span', {}, (0, dom_1.h)('i', { style: `background:${color}` }), t), C = this.atlas.key;
-        el.replaceChildren((0, dom_1.h)('div', { class: 'head' }, (0, dom_1.h)('h2', {}, '地図'), (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), (0, dom_1.h)('div', { class: 'frame' }, c), (0, dom_1.h)('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.rock, '石'), key(C.clay, '粘土')), (0, dom_1.h)('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
+        el.replaceChildren((0, dom_1.h)('div', { class: 'head' }, (0, dom_1.h)('h2', {}, '地図'), (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), (0, dom_1.h)('div', { class: 'frame' }, c), (0, dom_1.h)('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, this.mark ? key(C.goal, '次に行く所') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.rock, '石'), key(C.clay, '粘土')), (0, dom_1.h)('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
         el.hidden = false;
         this.drawMap();
     }
@@ -2574,9 +2574,10 @@ class Sim {
                 let hit = false;
                 for (const [x, y] of this.around(m)) {
                     const n = this.machineAt(x, y);
-                    if (n && n.air !== undefined && !data_1.BUILDS[n.b].power && n.air < data_1.AIR_MAX) {
-                        n.air++;
+                    if (n && n.air !== undefined && !data_1.BUILDS[n.b].power) {
                         hit = true;
+                        if (n.air < data_1.AIR_MAX)
+                            n.air++;
                     }
                 }
                 if (hit)
@@ -4923,7 +4924,7 @@ class Sound {
         this.apply();
     }
     apply() { if (!this.ctx)
-        return; const f = (v) => (v / 100) ** 1.6; this.bus.se.gain.value = f(this.vol.se) * .9; this.bus.env.gain.value = f(this.vol.env) * .8; this.bus.bgm.gain.value = f(this.vol.bgm) * .55; }
+        return; const f = (v) => (v / 100) ** 1.6; this.bus.se.gain.value = f(this.vol.se) * .9; this.bus.env.gain.value = f(this.vol.env) * .8; this.bus.bgm.gain.value = f(this.vol.bgm) * .7; }
     set(v) { this.vol = v; this.apply(); }
     buf(k, make) { let b = this.bufs.get(k); if (!b) {
         const x = make();
@@ -5169,7 +5170,7 @@ class Atlas {
         this.size = map_1.W * P;
         this.base = null;
         this.seed = -1;
-        this.key = { me: '#ffffff', mate: '#ffd75e', mach: '#e5502e', copper: '#2fa98c', tin: '#f1f4fb', iron: '#a8433a', rock: '#8d8a99', clay: '#c9683f' };
+        this.key = { me: '#ffe14d', mate: '#ff8fd0', mach: '#ffa93b', goal: '#ffffff', copper: '#2fa98c', tin: '#f1f4fb', iron: '#a8433a', rock: '#8d8a99', clay: '#c9683f' };
     }
     ground(s) {
         const c = this.mk(this.size, this.size), g = c.getContext('2d'), C = { [data_1.T.grass]: '#7cab4d', [data_1.T.water]: '#3b7db6', [data_1.T.shallow]: '#7dc0d8', [data_1.T.sand]: '#dcc78e', [data_1.T.clay]: this.key.clay, [data_1.T.rock]: this.key.rock, [data_1.T.copper]: this.key.copper, [data_1.T.tin]: this.key.tin, [data_1.T.iron]: this.key.iron };
@@ -5214,14 +5215,14 @@ class Atlas {
             g.beginPath();
             g.arc(mark.x * P, mark.y * P, 11, 0, 7);
             g.stroke();
-            g.strokeStyle = this.key.mate;
+            g.strokeStyle = this.key.goal;
             g.lineWidth = 4;
             g.beginPath();
             g.arc(mark.x * P, mark.y * P, 11, 0, 7);
             g.stroke();
         }
         for (const p of people)
-            dot(p.x, p.y, p.me ? 7 : 6, p.me ? this.key.me : this.key.mate);
+            dot(p.x, p.y, p.me ? 8 : 7, p.me ? this.key.me : this.key.mate);
     }
 }
 exports.Atlas = Atlas;

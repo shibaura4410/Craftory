@@ -20,7 +20,7 @@ export class Sound {
     const c = this.ctx!, comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6; comp.connect(c.destination); this.bus = {} as Record<keyof Vol, GainNode>;
     for (const k of ['se', 'env', 'bgm'] as const) { const g = c.createGain(); g.connect(comp); this.bus[k] = g; } this.apply();
   }
-  private apply() { if (!this.ctx) return; const f = (v: number) => (v / 100) ** 1.6; this.bus.se.gain.value = f(this.vol.se) * .9; this.bus.env.gain.value = f(this.vol.env) * .8; this.bus.bgm.gain.value = f(this.vol.bgm) * .55; }
+  private apply() { if (!this.ctx) return; const f = (v: number) => (v / 100) ** 1.6; this.bus.se.gain.value = f(this.vol.se) * .9; this.bus.env.gain.value = f(this.vol.env) * .8; this.bus.bgm.gain.value = f(this.vol.bgm) * .7; }
   set(v: Vol) { this.vol = v; this.apply(); }
   private buf(k: string, make: () => Float32Array) { let b = this.bufs.get(k); if (!b) { const x = make(); b = this.ctx!.createBuffer(1, x.length, RATE); b.getChannelData(0).set(x); this.bufs.set(k, b); } return b; }
   get on() { return !!this.ctx && this.ctx.state === 'running' && !this.hidden; }
