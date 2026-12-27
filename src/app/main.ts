@@ -200,7 +200,8 @@ class App {
   closeSheet() { this.sheet = null; $('sheet').hidden = true; }
   refresh(force = false) {
     const sh = this.sheet; if (!sh || (this.touching && !force)) return; const sim = this.sim, me = this.me, m = sh.id ? sim.byId.get(sh.id) : undefined; if (sh.id && !m) { this.closeSheet(); return; }
-    const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, m.lv, sim.net.get(m.id), sim.busy(m), m.b === 'belt' ? sim.rev : 0], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? [prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party!.net.alive(k)])]] : 0]);
+    // 設定は、工場の数字が変わっても作り直さない。スクロールが上に戻ってしまうため
+    const sig = JSON.stringify(sh.kind === 'menu' ? ['menu', [prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party!.net.alive(k)])]]] : [sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, m.lv, sim.net.get(m.id), sim.busy(m), m.b === 'belt' ? sim.rev : 0], sim.w.m.filter(x => x.b === 'store').map(x => x.in)]);
     if (sig === sh.sig) { this.tickSheet(m); return; } const same = !!sh.sig; sh.sig = sig; const el = $('sheet');
     const [title, body] = sh.kind === 'craft' ? this.craftSheet() : sh.kind === 'build' ? this.buildSheet() : sh.kind === 'tech' ? this.techSheet() : sh.kind === 'menu' ? this.menuSheet() : this.machineSheet(m!);
     const next = h('div', { class: 'body' }, ...body), old = el.querySelector('.body'); if (same && old && sh.kind !== 'menu') morph(old, next); else el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, title), h('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), next); this.tickSheet(m);
@@ -237,7 +238,7 @@ class App {
     }
     if (d.kind === 'store') {
       const items = costList(m.in!), mine = costList(me.bag), fits = mine.some(([i]) => sim.room(m, i) > 0);
-      return [name, [h('div', { class: 'line' }, 'しまえる数', h('b', {}, `1種類につき ${num(d.cap!)}個`)), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 10) }, this.icon(i, 'big'), h('span', {}, ITEMS[i].name), h('b', { class: k >= d.cap! ? 'fullt' : '' }, num(k)), h('div', { class: 'gauge' }, h('i', { style: `width:${Math.min(100, (100 * k) / d.cap!)}%` }))))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
+      return [name, [h('div', { class: 'line' }, 'しまえる数', h('b', {}, `1種類につき ${num(d.cap!)}個`)), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 10) }, this.icon(i), h('span', {}, ITEMS[i].name, h('b', { class: k >= d.cap! ? 'fullt' : '' }, k >= d.cap! ? `${num(k)} 満` : num(k)))))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
         h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !fits, onclick: () => { for (const [i, k] of costList(this.me.bag)) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), ...up].filter(Boolean)];
     }
     if (d.kind === 'site' && !m.done) {

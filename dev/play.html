@@ -15,6 +15,11 @@ f.onload = () => {
   W.x = x; let p, draw = app.r.draw.bind(app.r);
   const go = to => { out.textContent = '遊んでいます'; st(() => { auto(true); try { p && p.live(false); if (!p) { x.id('goal') && D.body.querySelector('.cover button')?.click(); p = player(x); } p.play(to); out.textContent = 'ok ' + (to || '最後まで') + '\n' + p.log.join('\n'); } catch (e) { out.textContent = 'だめ ' + e.message + '\n' + p.log.join('\n'); } p && p.live(true); auto(false); }, 50); };
   for (const g of [...app.data.GOALS.map(g => g.id), '']) { const b = document.createElement('button'); b.textContent = g || '最後まで'; b.onclick = () => go(g); side.append(b); }
+  const add = (t, g) => { const b = document.createElement('button'); b.textContent = t; b.onclick = g; side.prepend(b); };
+  for (const b of ['store', 'crusher', 'wheel', 'belt', 'kiln', 'bigwheel']) add('開く ' + b, () => { const m = app.sim.w.m.find(m => m.b === b); m && app.openMachine(m.id); });
+  let n = 0; add('友だちの発言のまね', () => { const l = { id: 'dev' + ++n, by: 'dev', name: 'おれ', s: ['石を500個ためたから、石割り機を強化していい？', 'いいよ', '倉庫はレベル3まで上げたいね。レンガがあと30個くらい足りないから、粘土を集めてくる。戻ったら水車も増やそう'][n % 3], at: Date.now() }; app.party && (app.party.chat.put(l), app.heard(l, false)); });
+  // 本物のキーボードは出せないので、見える高さだけを変えて確かめる
+  const kb = { height: 844, offsetTop: 0, addEventListener() {} }; add('キーボードのまね', () => { Object.defineProperty(W, 'visualViewport', { configurable: true, value: kb }); const on = kb.height !== W.innerHeight - 336; kb.height = on ? W.innerHeight - 336 : W.innerHeight; if (on) { const i = D.getElementById('words'); W.focus(); i && i.focus(); f.style.clipPath = 'inset(0 0 336px 0)'; } else f.style.clipPath = ''; app.fit(); });
   const fps = document.createElement('button'); fps.textContent = '速さを測る'; fps.onclick = () => { let n = 0, a = 0; const t0 = W.performance.now(); app.r.draw = s => { const z = W.performance.now(); draw(s); a += W.performance.now() - z; n++; }; st(() => { app.r.draw = draw; out.textContent = `毎秒${(n / ((W.performance.now() - t0) / 1000)).toFixed(0)}コマ、1コマの絵 ${(a / n).toFixed(2)}ミリ秒`; }, 3000); }; side.append(fps);
   if (q.has('to')) go(q.get('to'));
 };
