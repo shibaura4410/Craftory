@@ -1,0 +1,11 @@
+const test = require('node:test'), assert = require('assert'); const { boot, ok } = require('./fakedom.js'); const skip = ok ? false : '絵の部品 @napi-rs/canvas がない';
+const { GOALS } = require('../build/core/data.js');
+const begin = o => { const x = boot(o); x.run(.5); if (!o || !o.storage) { x.press('はじめる'); x.run(.5); } return x; };
+test('指とボタンだけで、最後まで遊べる', { skip }, () => { const { player } = require('./ui-play.js'), x = begin(); player(x).play(); x.run(2); assert.equal(x.app.sim.w.goal, GOALS.length); x.press('続けて遊ぶ');
+  // 閉じて、10時間後に開く
+  x.hide(true); const y = boot({ storage: x.ls, now: x.now() + 10 * 3600e3 }); y.run(.5); assert.equal(y.app.sim.w.goal, GOALS.length); assert(y.body.textContent.includes('留守の間にできた物') && y.body.textContent.includes('8時間')); y.press('続ける'); });
+test('画面を離れて戻ると、離れた分が進む', { skip }, () => { const x = begin(), t = x.app.sim.w.tick; x.hide(true); x.skip(120000); x.hide(false); x.run(.2); assert(x.app.sim.w.tick - t >= 1200); });
+test('セーブが壊れていたら、控えから開く', { skip }, () => { const x = begin(); x.run(30); x.hide(true); const k = [...x.ls.keys()].find(q => q.endsWith('.cur')); x.ls.set(k, '{こわれた'); const y = boot({ storage: x.ls }); return new Promise(r => setTimeout(r, 20)).then(() => { y.run(.5); assert(y.app.started && y.app.sim.w.tick > 0); }); });
+test('設定の「前のセーブ」と「最初からやり直す」', { skip }, async () => { const x = begin(); x.run(3); x.press('≡'); await new Promise(r => setTimeout(r, 20)); x.press('戻す'); x.press('戻す', x.body.children.at(-1)); await new Promise(r => setTimeout(r, 20)); x.run(.5); assert(x.app.started); x.press('≡'); x.press('最初からやり直す'); x.press('最初から', x.body.children.at(-1)); x.run(.5); assert.equal(x.app.sim.w.goal, 0); });
+test('小さい画面と横向きでも動く', { skip }, () => { for (const [w, h] of [[320, 568], [844, 390], [1280, 800]]) { const x = begin({ w, h, dpr: 3 }); x.run(.3); assert(x.app.v.k >= 3); } });
+test('2本指で大きさを変えられ、置くマスは指の下になる', { skip }, () => { const x = begin(), k = x.app.v.k; x.pt('pointerdown', 150, 400, 1); x.pt('pointerdown', 250, 400, 2); x.pt('pointermove', 100, 400, 1); x.pt('pointermove', 300, 400, 2); x.pt('pointerup', 100, 400, 1); x.pt('pointerup', 300, 400, 2); assert(x.app.v.k > k); const [a, b] = x.scr(20.5, 30.5); assert.deepEqual(x.app.tileAt(a, b), [20, 30]); });

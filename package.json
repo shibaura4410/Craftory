@@ -1,0 +1,9 @@
+{
+  "name": "g2d-game",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc -p . && node tools/build.js",
+    "test": "tsc -p . && node --test test/"
+  }
+}

@@ -1,0 +1,307 @@
+// 世界の計算。画面にも通信にも触らない。同じ世界に同じ操作を同じ順で入れると、必ず同じ結果になる
+import { BAG, BAG_BASKET, BAKE, BELT_T, BUILDS, BuildDef, Cost, FUEL, GOALS, Item, ITEMS, ITEM_IDS, OBJS, RECIPES, T, Tool, TOOLS } from './data';
+import { at, GameMap, H, inMap, makeMap, SPAWN, W } from './map';
+
+export type Bag = Partial<Record<Item, number>>;
+export interface Player { name: string; bag: Bag; tools: Partial<Record<Tool, number>>; x: number; y: number; hit: number }
+export interface Machine {
+  id: number; b: string; x: number; y: number; d: number;
+  in?: Bag; out?: Bag; fuel?: number; p?: number; rr?: number; // 中身、燃料、進み具合、次に出す向き
+  it?: Item | ''; f?: number;                                 // ベルトの上の荷物と、来た向き
+  done?: number;                                              // 大きな建物が完成したか
+}
+export interface World {
+  v: 1; seed: number; tick: number; play: number; next: number; goal: number;
+  stats: Record<string, number>; players: Record<string, Player>;
+  objs: Record<string, [number, number]>; // 場所ごとの [叩いた回数, また生える時刻]。時刻 -1 は建物でなくなった
+  m: Machine[];
+}
+export type Cmd =
+  | { k: 'join'; p: string; name: string } | { k: 'pos'; p: string; x: number; y: number }
+  | { k: 'hit'; p: string; i: number } | { k: 'craft'; p: string; r: string; n: number }
+  | { k: 'build'; p: string; b: string; x: number; y: number } | { k: 'line'; p: string; b: string; t: [number, number, number][] }
+  | { k: 'remove'; p: string; ids: number[] }
+  | { k: 'put'; p: string; id: number; item: Item; n: number } | { k: 'take'; p: string; id: number; item: Item; n: number };
+export type Ev =
+  | { k: 'got'; p: string; item: Item; n: number; i: number } | { k: 'hit'; p: string; i: number } | { k: 'no'; p: string; msg: string; full?: boolean }
+  | { k: 'made'; p: string; r: string; n: number } | { k: 'built'; p: string; b: string; ids: number[] } | { k: 'removed'; p: string }
+  | { k: 'goal'; g: number } | { k: 'moved'; p: string; put: boolean; item: Item; n: number; id: number } | { k: 'done'; b: string; id: number } | { k: 'join'; p: string };
+
+export const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0]; // 上、右、下、左
+const add = (b: Bag, i: Item, n: number) => { const v = (b[i] || 0) + n; if (v > 0) b[i] = v; else delete b[i]; };
+export const total = (b?: Bag) => { let n = 0; if (b) for (const k of ITEM_IDS) n += b[k] || 0; return n; };
+export const costList = (c: Cost) => ITEM_IDS.filter(k => c[k]).map(k => [k, c[k]!] as [Item, number]);
+
+export function newWorld(seed: number): World {
+  return { v: 1, seed, tick: 0, play: 0, next: 1, goal: 0, stats: {}, players: {}, objs: {}, m: [] };
+}
+
+export class Sim {
+  map: GameMap; grid = new Int32Array(W * H); byId = new Map<number, Machine>(); events: Ev[] = [];
+  net = new Map<number, number>(); // 機械の番号 → 届いている力の割合(0〜100)
+  netInfo = new Map<number, { have: number; use: number }>();
+  rev = 0; // 建物が変わるたびに増える。画面が作り直す合図
+  constructor(public w: World) { this.map = makeMap(w.seed); this.reindex(); }
+
+  reindex() {
+    this.grid.fill(0); this.byId.clear();
+    for (const m of this.w.m) { this.byId.set(m.id, m); this.cells(m, i => { this.grid[i] = m.id; }); }
+    this.power(); this.rev++;
+  }
+  cells(m: { b: string; x: number; y: number }, f: (i: number, x: number, y: number) => void) {
+    const d = BUILDS[m.b]; for (let y = m.y; y < m.y + d.h; y++) for (let x = m.x; x < m.x + d.w; x++) f(at(x, y), x, y);
+  }
+  // 機械のまわりのマス
+  around(m: Machine): [number, number, number][] {
+    const d = BUILDS[m.b], o: [number, number, number][] = [];
+    for (let x = 0; x < d.w; x++) { o.push([m.x + x, m.y - 1, 0]); }
+    for (let y = 0; y < d.h; y++) { o.push([m.x + d.w, m.y + y, 1]); }
+    for (let x = 0; x < d.w; x++) { o.push([m.x + x, m.y + d.h, 2]); }
+    for (let y = 0; y < d.h; y++) { o.push([m.x - 1, m.y + y, 3]); }
+    return o.filter(c => inMap(c[0], c[1]));
+  }
+  machineAt(x: number, y: number) { return inMap(x, y) ? this.byId.get(this.grid[at(x, y)]) : undefined; }
+
+  // 今そこにある物。取ったあとは、時間がたつとまた生える
+  objAt(i: number): number {
+    const o = this.map.obj[i]; if (!o || this.grid[i]) return 0;
+    const s = this.w.objs[i]; if (!s) return o;
+    if (s[1] === 0) return o;
+    return s[1] > 0 && this.w.tick >= s[1] ? o : 0;
+  }
+  solid(x: number, y: number): boolean {
+    if (!inMap(x, y)) return true;
+    const i = at(x, y), m = this.byId.get(this.grid[i]);
+    if (m) return !BUILDS[m.b].walk;
+    if (this.map.terr[i] === T.water) return true;
+    const o = this.objAt(i); return !!o && !!OBJS[o].solid;
+  }
+
+  // ---- 力の計算 ----
+  isPower(m: Machine) { const k = BUILDS[m.b].kind; return k === 'source' || k === 'shaft' || k === 'maker' || (k === 'site' && !!m.done); }
+  power() {
+    this.net.clear(); this.netInfo.clear(); const seen = new Set<number>();
+    for (const s of this.w.m) {
+      if (seen.has(s.id) || !this.isPower(s)) continue;
+      const group: Machine[] = [], q = [s]; seen.add(s.id);
+      while (q.length) {
+        const m = q.pop()!; group.push(m);
+        for (const [x, y] of this.around(m)) { const n = this.machineAt(x, y); if (n && !seen.has(n.id) && this.isPower(n)) { seen.add(n.id); q.push(n); } }
+      }
+      let have = 0, use = 0;
+      for (const m of group) { const d = BUILDS[m.b]; if (d.kind === 'maker') use += d.power!; else if (d.kind === 'source' || d.kind === 'site') have += d.power!; }
+      const rate = !have ? 0 : !use ? 100 : Math.min(100, Math.floor((have * 100) / use));
+      for (const m of group) { this.net.set(m.id, rate); this.netInfo.set(m.id, { have, use }); }
+    }
+  }
+
+  // ---- 材料 ----
+  cap(p: Player) { return p.tools.basket ? BAG_BASKET : BAG; }
+  have(p: Player, i: Item) { let n = p.bag[i] || 0; for (const m of this.w.m) if (m.b === 'store') n += m.in![i] || 0; return n; }
+  can(p: Player, c: Cost) { return costList(c).every(([i, n]) => this.have(p, i) >= n); }
+  pay(p: Player, i: Item, n: number) {
+    const a = Math.min(n, p.bag[i] || 0); add(p.bag, i, -a); n -= a;
+    for (const m of this.w.m) { if (!n) break; if (m.b !== 'store') continue; const t = Math.min(n, m.in![i] || 0); if (t) { add(m.in!, i, -t); n -= t; } }
+  }
+  missing(p: Player, c: Cost) { return costList(c).filter(([i, n]) => this.have(p, i) < n).map(([i, n]) => `${ITEMS[i].name}があと${n - this.have(p, i)}`).join('、'); }
+  stat(k: string, n = 1) { this.w.stats[k] = (this.w.stats[k] || 0) + n; }
+  // 使えるようになった物
+  unlocked(id: string) { for (let g = 0; g <= this.w.goal && g < GOALS.length; g++) if (GOALS[g].unlock?.includes(id)) return true; return false; }
+
+  // ---- 置けるかどうか。だめな時は理由を返す ----
+  blocked(b: string, x: number, y: number): string {
+    const d = BUILDS[b];
+    for (let yy = y; yy < y + d.h; yy++) for (let xx = x; xx < x + d.w; xx++) {
+      if (!inMap(xx, yy)) return '地図の外には置けません';
+      const i = at(xx, yy), t = this.map.terr[i];
+      if (this.grid[i]) return 'ほかの物と重なっています';
+      if (d.on === 'water') { if (t !== T.water) return '川の深い所に置きます'; }
+      else if (t === T.water || t === T.shallow) return '水の上には置けません';
+      if (d.on === 'rock' && t !== T.rock) return '灰色の岩場に置きます';
+      if (d.on === 'clay' && t !== T.clay) return '赤茶色の粘土の上に置きます';
+      const o = this.objAt(i); if (o && OBJS[o].tool === 'axe') return '先に木を切ってください';
+    }
+    if (d.on === 'water' && d.kind !== 'bridge') {
+      const land = this.around({ id: 0, b, x, y, d: 0 }).some(([xx, yy]) => { const t = this.map.terr[at(xx, yy)]; return t !== T.water && t !== T.shallow; });
+      if (!land) return '川岸につくように置きます';
+    }
+    return '';
+  }
+  place(b: string, x: number, y: number, d: number): Machine {
+    const def = BUILDS[b], m: Machine = { id: this.w.next++, b, x, y, d };
+    if (def.kind === 'burner') Object.assign(m, { in: {}, out: {}, fuel: 0, p: 0, rr: 0 });
+    if (def.kind === 'store') m.in = {};
+    if (def.kind === 'maker') Object.assign(m, { out: {}, p: 0, rr: 0 });
+    if (def.kind === 'belt') Object.assign(m, { it: '', p: 0, f: (d + 2) % 4 });
+    if (def.kind === 'site') Object.assign(m, { in: {}, done: 0 });
+    this.cells(m, i => { if (this.map.obj[i]) this.w.objs[i] = [0, -1]; });
+    this.w.m.push(m); this.stat('built.' + b); return m;
+  }
+
+  // ---- 操作 ----
+  apply(c: Cmd) {
+    const w = this.w, no = (msg: string, full = false) => { this.events.push({ k: 'no', p: c.p, msg, full }); };
+    if (c.k === 'join') {
+      const name = String(c.name || '').slice(0, 8) || '名なし';
+      if (w.players[c.p]) w.players[c.p].name = name;
+      else w.players[c.p] = { name, bag: {}, tools: {}, x: SPAWN.x * 100 + 50, y: SPAWN.y * 100 + 50, hit: -99 };
+      this.events.push({ k: 'join', p: c.p }); return;
+    }
+    const p = w.players[c.p]; if (!p) return;
+    switch (c.k) {
+      case 'pos': if (inMap(Math.floor(c.x / 100), Math.floor(c.y / 100))) { p.x = c.x | 0; p.y = c.y | 0; } return;
+      case 'hit': return this.hit(p, c, no);
+      case 'craft': {
+        const r = RECIPES[c.r]; if (!r || !this.unlocked(c.r)) return;
+        const n = Math.max(1, Math.min(50, c.n | 0)); let made = 0;
+        if (r.tool) { if (p.tools[r.tool]) return no(`${r.name}はもう持っています`); if (!this.can(p, r.cost)) return no(this.missing(p, r.cost)); for (const [i, k] of costList(r.cost)) this.pay(p, i, k); p.tools[r.tool] = 1; made = 1; }
+        else while (made < n) {
+          if (!this.can(p, r.cost)) { if (!made) no(this.missing(p, r.cost)); break; }
+          const over = (p.bag[r.item!] || 0) + r.n! > this.cap(p), st = over ? w.m.find(m => m.b === 'store' && total(m.in) + r.n! <= BUILDS.store.cap!) : undefined;
+          if (over && !st) { if (!made) no(`${ITEMS[r.item!].name}はもう持てません`, true); break; }
+          for (const [i, k] of costList(r.cost)) this.pay(p, i, k);
+          add(st ? st.in! : p.bag, r.item!, r.n!); made++;
+        }
+        if (made) { this.stat('made.' + c.r, made); this.events.push({ k: 'made', p: c.p, r: c.r, n: made }); }
+        return;
+      }
+      case 'build': {
+        const d = BUILDS[c.b]; if (!d || !this.unlocked(c.b) || d.kind === 'belt' || d.kind === 'shaft') return;
+        const why = this.blocked(c.b, c.x, c.y); if (why) return no(why === 'ほかの物と重なっています' ? '先に置かれました' : why);
+        if (!this.can(p, d.cost)) return no(this.missing(p, d.cost));
+        for (const [i, k] of costList(d.cost)) this.pay(p, i, k);
+        const m = this.place(c.b, c.x, c.y, 0); this.reindex(); this.events.push({ k: 'built', p: c.p, b: c.b, ids: [m.id] }); return;
+      }
+      case 'line': {
+        const d = BUILDS[c.b]; if (!d || !LINEABLE(d) || !this.unlocked(c.b) || !Array.isArray(c.t) || c.t.length > 200) return;
+        const ids: number[] = [], fresh = c.t.filter(t => !(c.b === 'belt' && this.machineAt(t[0], t[1])?.b === 'belt'));
+        for (const t of fresh) { const why = this.blocked(c.b, t[0], t[1]); if (why) return no(why === 'ほかの物と重なっています' ? '先に置かれました' : why); }
+        const cost: Cost = {}; for (const [i, k] of costList(d.cost)) cost[i] = k * fresh.length;
+        if (!this.can(p, cost)) return no(this.missing(p, cost));
+        for (const [i, k] of costList(cost)) this.pay(p, i, k);
+        for (const [x, y, dir] of c.t) {
+          const o = this.machineAt(x, y); if (o && o.b === 'belt') { o.d = dir & 3; continue; }
+          if (o) continue; const m = this.place(c.b, x, y, dir & 3); ids.push(m.id); this.grid[at(x, y)] = m.id; this.byId.set(m.id, m);
+        }
+        this.reindex(); this.events.push({ k: 'built', p: c.p, b: c.b, ids }); return;
+      }
+      case 'remove': {
+        if (!Array.isArray(c.ids)) return; let n = 0;
+        for (const id of c.ids) {
+          const m = this.byId.get(id); if (!m) continue; n++;
+          for (const [i, k] of costList(BUILDS[m.b].cost)) add(p.bag, i, k);
+          for (const b of [m.in, m.out]) if (b) for (const [i, k] of costList(b)) add(p.bag, i, k);
+          if (m.done) for (const [i, k] of costList(BUILDS[m.b].needs!)) add(p.bag, i, k);
+          if (m.it) add(p.bag, m.it, 1);
+          w.m.splice(w.m.indexOf(m), 1); this.byId.delete(id);
+          this.cells(m, i => { if (w.objs[i] && w.objs[i][1] === -1) w.objs[i] = [0, w.tick + 600]; });
+        }
+        if (n) { this.reindex(); this.events.push({ k: 'removed', p: c.p }); } return;
+      }
+      case 'put': {
+        const m = this.byId.get(c.id); if (!m || !ITEMS[c.item]) return no('もうありません');
+        const store = m.b === 'store', have = store ? p.bag[c.item] || 0 : this.have(p, c.item), room = this.room(m, c.item);
+        const n = Math.min(c.n | 0, have, room); if (n <= 0) return no(!have ? `${ITEMS[c.item].name}を持っていません` : 'これ以上は入りません');
+        if (store) add(p.bag, c.item, -n); else this.pay(p, c.item, n);
+        this.insert(m, c.item, n); this.events.push({ k: 'moved', p: c.p, put: true, item: c.item, n, id: m.id }); return;
+      }
+      case 'take': {
+        const m = this.byId.get(c.id); if (!m) return no('もうありません');
+        const from = m.b === 'store' ? m.in! : m.out; if (!from) return;
+        const room = this.cap(p) - (p.bag[c.item] || 0), n = Math.min(c.n | 0, from[c.item] || 0, room);
+        if (n <= 0) { if (from[c.item]) no('持ち物がいっぱいです', true); return; }
+        add(from, c.item, -n); add(p.bag, c.item, n); this.events.push({ k: 'moved', p: c.p, put: false, item: c.item, n, id: m.id }); return;
+      }
+    }
+  }
+  hit(p: Player, c: { p: string; i: number }, no: (m: string, full?: boolean) => void) {
+    const w = this.w, i = c.i | 0; if (i < 0 || i >= W * H || w.tick - p.hit < 2) return;
+    const give = (g: Cost, mined = false) => { for (const [it, k] of costList(g)) {
+      const n = Math.min(k, this.cap(p) - (p.bag[it] || 0)); if (n <= 0) continue;
+      add(p.bag, it, n); this.stat('got.' + it, n); if (mined) this.stat('mined.' + it, n); this.events.push({ k: 'got', p: c.p, item: it, n, i });
+    } };
+    const o = this.objAt(i);
+    if (!o) {
+      if (this.map.terr[i] !== T.clay || this.grid[i]) return;
+      if ((p.bag.clay || 0) >= this.cap(p)) return no('粘土はもう持てません', true);
+      p.hit = w.tick; give({ clay: 1 }); return;
+    }
+    const d = OBJS[o]; if (d.tool && !p.tools[d.tool]) return no(d.need!);
+    const main = costList(d.give)[0][0], first = (Object.keys(d.give) as Item[])[0] || main;
+    if ((p.bag[first] || 0) >= this.cap(p)) return no(`${ITEMS[first].name}はもう持てません`, true);
+    p.hit = w.tick;
+    const s = w.objs[i] && w.objs[i][1] === 0 ? w.objs[i] : [0, 0] as [number, number]; s[0]++;
+    if (s[0] >= d.hits) { w.objs[i] = [0, w.tick + d.regrow]; give(d.give, d.tool === 'hammer'); }
+    else { w.objs[i] = s; this.events.push({ k: 'hit', p: c.p, i }); }
+  }
+
+  // ---- 物の出し入れ ----
+  room(m: Machine, i: Item): number {
+    const d = BUILDS[m.b];
+    if (d.kind === 'store') return d.cap! - total(m.in);
+    if (d.kind === 'site') return m.done ? 0 : (d.needs![i] || 0) - (m.in![i] || 0);
+    if (d.kind === 'burner') { if (i === BAKE.from) return d.capIn! - (m.in![i] || 0); if (FUEL[i]) return Math.ceil((d.fuelCap! - m.fuel!) / FUEL[i]!); }
+    return 0;
+  }
+  insert(m: Machine, i: Item, n: number) {
+    const d = BUILDS[m.b];
+    if (d.kind === 'burner' && FUEL[i]) { m.fuel = m.fuel! + FUEL[i]! * n; return; }
+    add(m.in!, i, n);
+    if (d.kind === 'site' && costList(d.needs!).every(([k, v]) => (m.in![k] || 0) >= v)) { m.done = 1; m.in = {}; this.stat('done.' + m.b); this.power(); this.rev++; this.events.push({ k: 'done', b: m.b, id: m.id }); }
+  }
+  // 機械が作った物を、となりのベルトか倉庫へ1つ出す
+  eject(m: Machine) {
+    const it = ITEM_IDS.find(k => m.out![k]); if (!it) return;
+    const a = this.around(m);
+    for (let k = 0; k < a.length; k++) {
+      const [x, y, side] = a[(m.rr! + k) % a.length], n = this.machineAt(x, y); if (!n) continue;
+      if (n.b === 'belt') { if (n.it || n.d === (side + 2) % 4) continue; n.it = it; n.p = 0; n.f = (side + 2) % 4; }
+      else if ((n.b === 'store' || (BUILDS[n.b].kind === 'site')) && this.room(n, it) > 0) { this.insert(n, it, 1); if (n.b === 'store') this.stat('stored.' + it); }
+      else continue;
+      add(m.out!, it, -1); m.rr = (m.rr! + k + 1) % a.length; return;
+    }
+  }
+
+  // ---- 1回ぶん進める ----
+  step(cmds: Cmd[] = []) {
+    const w = this.w; w.tick++; w.play++;
+    for (const c of cmds) this.apply(c);
+    this.machines();
+    while (w.goal < GOALS.length && (w.stats[GOALS[w.goal].count.s] || 0) >= GOALS[w.goal].count.n) { this.events.push({ k: 'goal', g: w.goal }); w.goal++; }
+  }
+  machines() {
+    for (const m of this.w.m) {
+      const d: BuildDef = BUILDS[m.b];
+      if (d.kind === 'belt') {
+        if (!m.it) continue;
+        if (m.p! < BELT_T) { m.p!++; continue; }
+        const n = this.machineAt(m.x + DX[m.d], m.y + DY[m.d]); if (!n) continue;
+        if (n.b === 'belt') { if (n.it || n.d === (m.d + 2) % 4) continue; n.it = m.it; n.p = 0; n.f = (m.d + 2) % 4; m.it = ''; }
+        else if (this.room(n, m.it) > 0) { if (n.b === 'store') this.stat('stored.' + m.it); this.insert(n, m.it, 1); m.it = ''; }
+      } else if (d.kind === 'burner') {
+        if ((m.in!.clay || 0) > 0 && total(m.out) < d.capOut! && (m.p! > 0 || m.fuel! > 0)) {
+          if (m.p === 0) m.fuel!--;
+          if (++m.p! >= d.time!) { m.p = 0; add(m.in!, BAKE.from, -1); add(m.out!, BAKE.to, 1); this.stat('got.' + BAKE.to); }
+        }
+        if (this.w.tick % 5 === 0) this.eject(m);
+      } else if (d.kind === 'maker') {
+        const r = this.net.get(m.id) || 0;
+        if (r && total(m.out) < d.capOut!) { m.p! += r; if (m.p! >= d.time! * 100) { m.p! -= d.time! * 100; add(m.out!, d.item!, 1); this.stat('auto.' + d.item); } }
+        if (this.w.tick % 5 === 0) this.eject(m);
+      }
+    }
+  }
+  busy(m: Machine) {
+    const d = BUILDS[m.b];
+    if (d.kind === 'burner') return (m.in!.clay || 0) > 0 && total(m.out) < d.capOut! && (m.p! > 0 || m.fuel! > 0);
+    if (d.kind === 'maker') return (this.net.get(m.id) || 0) > 0 && total(m.out) < d.capOut!;
+    return false;
+  }
+  // 答え合わせ用の数字
+  sum(): number {
+    let h = this.w.tick | 0; const s = JSON.stringify([this.w.m, this.w.stats, this.w.players, this.w.objs, this.w.goal]);
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0;
+  }
+}
+const LINEABLE = (d: BuildDef) => d.kind === 'belt' || d.kind === 'shaft' || d.kind === 'bridge';
+export { TOOLS };

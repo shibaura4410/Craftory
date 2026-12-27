@@ -1,0 +1,290 @@
+import { APP_NAME } from '../core/config';
+import { BUILDS, Cost, FUEL, GOALS, Item, ITEM_IDS, ITEMS, LINE, O, RECIPES, T, Tool } from '../core/data';
+import { at, H, inMap, W } from '../core/map';
+import { dirOf, suggestLine, suggestSpot, Tile } from '../core/path';
+import { costList, Ev, Machine, newWorld, Sim, total } from '../core/sim';
+import { makeArt, Mk } from './art';
+import { h } from './dom';
+import { Fx, Ghost, Person, Renderer, View } from './render';
+import { LocalStore, prefs, rid, SaveFile } from './save';
+import { Session } from './session';
+import { Walker } from './walker';
+
+const mk: Mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
+const $ = (id: string) => document.getElementById(id)!;
+const ERAS = ['石器と火', '土器と農業', '銅と青銅', '鉄', '水車と風車', '石炭と蒸気', '鋼・電気・石油', '電子', '核融合発電', '月の工場', '宇宙エレベーター', '太陽を囲む発電所'];
+const time = (ms: number) => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${Math.max(1, m)}分`; };
+
+class App {
+  canvas = $('view') as HTMLCanvasElement; ui = $('ui'); art = makeArt(mk); r = new Renderer(this.canvas.getContext('2d', { alpha: false })!, this.art, mk);
+  store = new LocalStore(); s!: Session; w!: Walker; v: View = { cx: 0, cy: 0, k: 5, w: 0, h: 0, dpr: 1 };
+  fx: Fx[] = []; hits = new Map<number, number>(); mark: { x: number; y: number; big?: boolean } | null = null; markAt = 0;
+  stick: { x: number; y: number; dx: number; dy: number } | null = null; tool: { b: string; ghost: Ghost; undo: number[][]; sug?: boolean } | null = null;
+  sheet: { kind: string; id?: number; sig: string } | null = null; touching = false; last = 0; now = 0; posAt = 0; started = false; urls: Record<string, string> = {};
+  goalSig = ''; goalShown = -1; hintOpen = true; bagSig = ''; lastNo = ''; lastNoAt = 0; tab = rid(6);
+
+  get sim() { return this.s.sim; }
+  get me() { return this.sim.w.players[this.s.me]; }
+
+  // ---- 始まり ----
+  start() {
+    document.title = APP_NAME; this.layout(); this.resize(); addEventListener('resize', () => this.resize()); this.input();
+    addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('dblclick', e => e.preventDefault());
+    document.addEventListener('visibilitychange', () => this.visible(!document.hidden)); addEventListener('pagehide', () => this.s?.save());
+    addEventListener('storage', e => { if (e.key === 'g2d.open' && e.newValue && e.newValue !== this.tab && this.started) this.elsewhere(); });
+    const id = prefs.last, f = id ? this.store.loadNow(id) : null;
+    if (f) this.play(f); else if (id) this.store.load(id).then(g => (g ? this.play(g) : this.title())); else this.title();
+  }
+  title() {
+    this.begin(rid(16), newWorld(7), 1); this.s.paused = true;
+    const c = this.cover(h('h1', {}, APP_NAME), h('p', {}, '何も持たない所から、工場を広げていくゲームです。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
+  }
+  play(f: SaveFile) { prefs.last = f.id; this.begin(f.id, f.world, f.epoch); this.started = true; this.claim(); this.s.catchUp(f.at); this.showAway(); }
+  begin(id: string, world: ReturnType<typeof newWorld>, epoch: number) {
+    this.s = new Session(id, world, prefs.me(), this.store, epoch); if (!this.me) { this.s.send({ k: 'join', name: prefs.name || 'あなた' }); this.sim.step(this.s.queue.splice(0)); this.sim.events = []; }
+    this.w = new Walker(() => this.sim); this.w.x = this.me.x / 100; this.w.y = this.me.y / 100; this.w.unstick(); this.v.cx = this.w.x; this.v.cy = this.w.y; this.goalShown = this.sim.w.goal; this.goalSig = this.bagSig = '';
+    if (!this.last) { this.last = performance.now(); requestAnimationFrame(t => this.frame(t)); }
+  }
+  claim() { try { localStorage.setItem('g2d.open', this.tab); } catch { /* 書けない */ } }
+  elsewhere() { this.s.paused = true; this.started = false; this.cover(h('h2', {}, 'ほかの画面で開いています'), h('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
+  hiddenAt = 0; lock: { release(): Promise<void> } | null = null;
+  visible(on: boolean) {
+    if (!this.started) return;
+    if (!on) { this.hiddenAt = Date.now(); this.sync(true); this.s.save(); this.s.paused = true; return; }
+    this.s.paused = false; if (this.hiddenAt) { this.s.catchUp(this.hiddenAt); this.hiddenAt = 0; this.showAway(); } this.awake();
+  }
+  async awake() { try { this.lock = await (navigator as unknown as { wakeLock: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock.request('screen'); } catch { /* 使えない端末 */ } }
+
+  // ---- 1コマ ----
+  frame(t: number) {
+    const dt = Math.min(.1, (t - this.last) / 1000); this.last = t; this.now += dt; requestAnimationFrame(n => this.frame(n));
+    const alpha = this.s.update(dt);
+    if (!this.s.paused) {
+      this.w.update(dt, this.stick && !this.tool ? [this.stick.dx, this.stick.dy] : null, { hit: i => this.hit(i), open: id => this.openMachine(id) }); this.sync();
+      for (const e of this.s.events.splice(0)) this.event(e);
+    }
+    for (const f of this.fx) f.t -= dt * .9; this.fx = this.fx.filter(f => f.t > 0); for (const [i, v] of this.hits) { if (v - dt * 3 <= 0) this.hits.delete(i); else this.hits.set(i, v - dt * 3); }
+    if (!this.tool) { const q = 1 - Math.pow(.002, dt); this.v.cx += (this.w.x - this.v.cx) * q; this.v.cy += (this.w.y - this.v.cy) * q; }
+    if (this.now - this.markAt > .4) { this.markAt = this.now; this.mark = this.tool || !this.started ? null : this.findMark(); this.hud(); this.refresh(); }
+    this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, far: false });
+  }
+  people(): Person[] { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === O.tree || (w.swing > 0 && w.last === O.tree) ? 'axe' : o === O.boulder || (w.swing > 0 && w.last === O.boulder) ? 'hammer' : undefined }]; }
+  look(id: string) { return Math.max(0, Object.keys(this.sim.w.players).indexOf(id)) % 4; }
+  sync(force = false) { if (!force && this.now - this.posAt < 5) return; this.posAt = this.now; const x = Math.round(this.w.x * 100), y = Math.round(this.w.y * 100); if (this.me && (this.me.x !== x || this.me.y !== y)) { if (force) { this.me.x = x; this.me.y = y; } else this.s.send({ k: 'pos', x, y }); } }
+  hit(i: number) { this.hits.set(i, 1); this.s.send({ k: 'hit', i }); }
+
+  event(e: Ev) {
+    if (e.k === 'goal') { const g = GOALS[e.g]; this.toast(g.got, true); if (this.tool) this.endTool(); this.goalSig = ''; if (e.g === GOALS.length - 1) this.finish(); return; }
+    if (e.k === 'done') return;
+    if (e.p !== this.s.me) return;
+    const pop = (x: number, y: number, icon: string, text: string) => { const same = this.fx.filter(f => f.t > .75 && Math.abs(f.x - x) < 1).length; this.fx.push({ t: 1.2 + same * .15, x, y: y - same * .55, icon, text }); };
+    if (e.k === 'got') pop(e.i % W + .5, ((e.i / W) | 0) + .2, e.item, `+${e.n}`);
+    if (e.k === 'moved') { const m = this.sim.byId.get(e.id); if (m) pop(m.x + BUILDS[m.b].w / 2, m.y, e.item, `${e.put ? '−' : '+'}${e.n}`); this.refresh(true); }
+    if (e.k === 'made') { const r = RECIPES[e.r]; pop(this.w.x, this.w.y - .9, r.item || r.tool!, r.item ? `+${e.n * r.n!}` : r.name); if (r.tool) this.toast(`${r.name}を作りました。${r.note}`); this.refresh(true); }
+    if (e.k === 'built') { if (this.tool) { if (e.ids.length) this.tool.undo.push(e.ids); if (LINE.has(e.b)) { this.tool.ghost.path = []; this.tool.sug = false; this.toolbar(); } else this.endTool(); } this.w.unstick(); }
+    if (e.k === 'removed') { this.refresh(true); this.toolbar(); }
+    if (e.k === 'no') { if (e.full) this.w.stop(); if (e.msg !== this.lastNo || this.now - this.lastNoAt > 2) this.toast(e.full && !this.sim.w.m.some(m => m.b === 'store') ? e.msg : e.full ? `${e.msg}。倉庫にしまえます` : e.msg); this.lastNo = e.msg; this.lastNoAt = this.now; if (/必要です/.test(e.msg)) this.w.stop(); }
+  }
+
+  // ---- 次に行く所 ----
+  lack(cost: Cost): Item | null { // 足りない物を、集められる材料まで分けて考える
+    const have: Partial<Record<Item, number>> = {}; for (const i of ITEM_IDS) have[i] = this.sim.have(this.me, i); let out: Item | null = null;
+    const take = (i: Item, n: number) => { const k = Math.min(n, have[i]!); have[i]! -= k; n -= k; if (!n || out) return; const r = Object.values(RECIPES).find(q => q.item === i); if (r) for (const [j, m] of costList(r.cost)) take(j, m * Math.ceil(n / r.n!)); else out = i; };
+    for (const [i, n] of costList(cost)) take(i, n); return out;
+  }
+  near(f: (i: number) => boolean) { const s = this.w; let hit = -1; s.route((x, y) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inMap(x + dx, y + dy) && f(at(x + dx, y + dy))) { hit = at(x + dx, y + dy); return true; } return false; }); return hit < 0 ? null : { x: hit % W + .5, y: ((hit / W) | 0) + .5 }; }
+  spotOf(m?: Machine) { return m ? { x: m.x + BUILDS[m.b].w / 2, y: m.y + BUILDS[m.b].h / 2, big: BUILDS[m.b].w > 1 } : null; }
+  source(i: Item) {
+    if (i === 'brick') { const ms = this.sim.w.m, f = ms.find(m => m.b === 'kiln') || ms.find(m => m.b === 'fire'); if (!f) return null; if (total(f.out)) return this.spotOf(f); if (this.sim.busy(f)) return null; const clay = f.in!.clay || 0; if (!clay && !this.sim.have(this.me, 'clay')) return this.near(j => this.sim.map.terr[j] === T.clay && !this.sim.grid[j]); if (!f.fuel && !this.sim.have(this.me, 'twig') && !this.sim.have(this.me, 'log')) return this.near(j => this.sim.objAt(j) === O.twig); return this.spotOf(f); }
+    if (i === 'clay') return this.near(j => this.sim.map.terr[j] === T.clay && !this.sim.grid[j]);
+    const o = i === 'log' ? O.tree : i === 'twig' ? O.twig : i === 'vine' ? O.vine : O.pebble; return this.near(j => this.sim.objAt(j) === o || (o === O.pebble && !!this.me.tools.hammer && this.sim.objAt(j) === O.boulder));
+  }
+  findMark() {
+    const g = GOALS[this.sim.w.goal], s = this.sim; if (!g || this.w.act) return null; const mach = (b: string) => s.w.m.find(m => m.b === b);
+    if (g.id === 'rock' && this.me.tools.hammer) return this.near(j => s.objAt(j) === O.boulder);
+    if (g.id === 'shaft') return this.sim.have(this.me, 'plank') < 3 ? (this.lack({ plank: 3 }) ? this.source('log') : null) : this.spotOf(mach('crusher'));
+    if (g.id === 'belt') return this.sim.have(this.me, 'plank') < 4 ? (this.lack({ plank: 4 }) ? this.source('log') : null) : this.spotOf(mach('crusher'));
+    if (g.id === 'big' && mach('bigwheel')) return this.spotOf(mach('bigwheel'));
+    const cost = g.make ? RECIPES[g.make].cost : g.build ? BUILDS[g.build].cost : null; if (cost) { const l = this.lack(cost); return l ? this.source(l) : null; }
+    if (g.id === 'brick') return this.source('brick');
+    if (g.mark && 'obj' in g.mark) { const o = g.mark.obj; return this.near(j => s.objAt(j) === o); }
+    return null;
+  }
+
+  // ---- 部品 ----
+  icon(id: string, cls = '') { const sp = this.art.icons[id]; if (!this.urls[id]) this.urls[id] = sp.c.toDataURL(); return h('img', { class: 'ic ' + cls, src: this.urls[id], alt: '', draggable: 'false' }); }
+  pic(b: string) { const n = b === 'bridge' ? 'bridge' : b === 'shaft' ? 'shaft10_0' : this.art.s[b] ? b : b + '0', key = 's:' + n; if (!this.urls[key]) this.urls[key] = this.art.s[n].c.toDataURL(); return h('img', { class: 'ic pic', src: this.urls[key], alt: '', draggable: 'false' }); }
+  chips(cost: Cost, mult = 1, got?: (i: Item) => number) { return h('div', { class: 'chips' }, ...costList(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return h('span', { class: 'chip ' + (ok ? 'ok' : 'ng') }, this.icon(i), `${ITEMS[i].name} ${Math.min(v, 999)}/${n * mult}`); })); }
+  toast(t: string, gold = false) { const e = h('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
+  cover(...kids: (Node | null)[]) { const c = h('div', { class: 'cover' }, h('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
+  layout() {
+    this.ui.append(h('section', { id: 'goal', onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('div', { id: 'toasts' }),
+      h('footer', { id: 'foot' }, h('div', { id: 'bag', 'aria-label': '持ち物' }), h('nav', { id: 'bar' }, h('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), h('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), h('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))),
+      h('div', { id: 'build', hidden: true }), h('section', { id: 'sheet', hidden: true }));
+  }
+
+  // ---- 上の帯と持ち物 ----
+  hud() {
+    const me = this.me, sim = this.sim, g = GOALS[sim.w.goal], el = $('goal'), cap = sim.cap(me); el.hidden = !this.started || !!this.tool; $('foot').hidden = !!this.tool || !this.started; $('menu').hidden = !this.started || !!this.tool;
+    const bag = costList(me.bag), sig = JSON.stringify([bag, cap]);
+    if (sig !== this.bagSig) { this.bagSig = sig; $('bag').replaceChildren(...bag.map(([i, n]) => h('span', { class: 'chip' + (n >= cap ? ' full' : ''), 'aria-label': `${ITEMS[i].name} ${n}` }, this.icon(i), n >= cap ? `${n} 満` : String(n)))); }
+    if (sim.w.goal !== this.goalShown) { this.goalShown = sim.w.goal; this.hintOpen = true; el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); }
+    if (!g) { const s2 = 'end'; if (this.goalSig !== s2) { this.goalSig = s2; el.replaceChildren(h('div', { class: 'why' }, '試作はここまでです。'), h('div', { class: 'todo' }, '自由に工場を広げられます')); } return; }
+    const n = Math.min(g.count.n, sim.w.stats[g.count.s] || 0), site = g.id === 'big' ? sim.w.m.find(m => m.b === 'bigwheel') : undefined, cost = g.make && !me.tools[g.make as Tool] ? RECIPES[g.make].cost : g.build ? BUILDS[g.build].cost : null, act = this.goalAct(g, cost, site);
+    const gs = JSON.stringify([g.id, n, cost && costList(cost).map(([i]) => sim.have(me, i)), site?.in, act && act[0], this.hintOpen]); if (gs === this.goalSig || this.touching) return; this.goalSig = gs;
+    el.replaceChildren(h('div', { class: 'why' }, g.problem), h('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [h('div', { class: 'hint' }, g.hint)] : []),
+      h('div', { class: 'row' }, site ? this.chips(BUILDS.bigwheel.needs!, 1, i => site.in![i] || 0) : cost ? this.chips(cost) : g.count.n > 1 ? h('span', { class: 'n' }, `${n} / ${g.count.n}`) : h('span', {}), act ? h('button', { class: 'go', onclick: (e: Event) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
+    const craft = Object.entries(RECIPES).some(([k, r]) => r.tool && sim.unlocked(k) && !me.tools[r.tool] && sim.can(me, r.cost)), build = !!g.build && sim.can(me, BUILDS[g.build].cost) && !site;
+    this.dot('b-craft', craft); this.dot('b-build', build);
+  }
+  dot(id: string, on: boolean) { const b = $(id), d = b.querySelector('.dot'); if (on && !d) b.append(h('span', { class: 'dot' })); if (!on && d) d.remove(); }
+  // 上の帯のボタン。今すぐできる次の一歩だけを出す
+  goalAct(g: (typeof GOALS)[number], cost: Cost | null, site?: Machine): [string, () => void] | null {
+    const sim = this.sim, me = this.me; if (site) return ['運び込む', () => this.w.open(site.id)];
+    if (!cost) return null; if (sim.can(me, cost)) return g.make ? ['作る', () => this.s.send({ k: 'craft', r: g.make!, n: 1 })] : ['置く', () => this.beginTool(g.build!)];
+    // 途中の部品が作れるなら、それを先に
+    const step = (c: Cost, mult: number): [string, number] | null => { for (const [i, n] of costList(c)) { const need = n * mult - sim.have(me, i); if (need <= 0) continue; const id = Object.keys(RECIPES).find(k => RECIPES[k].item === i); if (!id || !sim.unlocked(id)) continue; const r = RECIPES[id], t = Math.ceil(need / r.n!); const deep = step(r.cost, t); if (deep) return deep; if (sim.can(me, r.cost)) return [id, t]; } return null; };
+    const st = step(cost, g.build && LINE.has(g.build) ? 4 : 1); return st ? [`${RECIPES[st[0]].name}を作る`, () => this.s.send({ k: 'craft', r: st[0], n: st[1] })] : null;
+  }
+
+  // ---- 下の一覧 ----
+  openSheet(kind: string, id?: number) { this.sheet = { kind, id, sig: '' }; this.w.stop(); $('sheet').hidden = false; $('sheet').replaceChildren(); this.refresh(true); }
+  closeSheet() { this.sheet = null; $('sheet').hidden = true; }
+  refresh(force = false) {
+    const sh = this.sheet; if (!sh || (this.touching && !force)) return; const sim = this.sim, me = this.me, m = sh.id ? sim.byId.get(sh.id) : undefined; if (sh.id && !m) { this.closeSheet(); return; }
+    const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? prefs.name : 0]);
+    if (sig === sh.sig) { this.tickSheet(m); return; } sh.sig = sig; const el = $('sheet'), old = el.querySelector('.body'), y = old ? old.scrollTop : 0;
+    const [title, body] = sh.kind === 'craft' ? this.craftSheet() : sh.kind === 'build' ? this.buildSheet() : sh.kind === 'tech' ? this.techSheet() : sh.kind === 'menu' ? this.menuSheet() : this.machineSheet(m!);
+    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, title), h('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), h('div', { class: 'body' }, ...body)); el.querySelector('.body')!.scrollTop = y; this.tickSheet(m);
+  }
+  tickSheet(m?: Machine) { const g = document.querySelector<HTMLElement>('#sheet .gauge.live i'); if (g && m) { const d = BUILDS[m.b]; g.style.width = `${Math.round((100 * m.p!) / (d.time! * (d.kind === 'maker' ? 100 : 1)))}%`; } }
+  craftSheet(): [string, Node[]] {
+    const sim = this.sim, me = this.me, list = Object.entries(RECIPES).filter(([k, r]) => sim.unlocked(k) && !(r.tool && me.tools[r.tool])), tools = (Object.keys(me.tools) as Tool[]);
+    return ['作る', [...list.reverse().map(([k, r]) => { const can = sim.can(me, r.cost), go = (n: number) => () => this.s.send({ k: 'craft', r: k, n }); return h('div', { class: 'item' }, this.icon(r.item || r.tool!, 'big'), h('div', {}, h('div', { class: 't' }, r.name + (r.item ? `　${sim.have(me, r.item)}` : '')), h('div', { class: 's' }, r.note), this.chips(r.cost)), h('div', { class: 'acts' }, h('button', { class: 'go', disabled: !can, onclick: go(1) }, '作る'), r.item ? h('button', { disabled: !can, onclick: go(10) }, 'まとめて') : null)); }),
+      ...(list.length ? [] : [h('p', { class: 'msg' }, 'まだ作れる物はありません。先に石ころを拾いましょう。')]), ...(tools.length ? [h('div', { class: 'item' }, h('span', {}), h('div', { class: 's' }, `持っている道具: ${tools.map(t => RECIPES[t].name).join('、')}`))] : [])]];
+  }
+  buildSheet(): [string, Node[]] {
+    const sim = this.sim, me = this.me, list = Object.entries(BUILDS).filter(([k]) => sim.unlocked(k)).reverse(); if (!list.length) return ['建てる', [h('p', { class: 'msg' }, 'まだ建てられる物はありません。上の目標を進めると増えます。')]];
+    return ['建てる', [...list.map(([k, d]) => h('div', { class: 'item' }, this.pic(k), h('div', {}, h('div', { class: 't' }, d.name), h('div', { class: 's' }, d.note), this.chips(d.cost)), h('div', { class: 'acts' }, h('button', { class: sim.can(me, d.cost) ? 'go' : '', onclick: () => this.beginTool(k) }, LINE.has(k) ? '引く' : '置く')))),
+      ...(sim.w.m.length ? [h('div', { class: 'btns' }, h('button', { class: 'quiet', onclick: () => this.beginTool('erase') }, 'なぞって片付ける（材料は全部戻る）'))] : [])]];
+  }
+  techSheet(): [string, Node[]] {
+    const g = this.sim.w.goal; return ['技術', [h('p', { class: 'dim msg' }, '困りごとを解くと、次の技術が見つかります。'), h('ul', { class: 'chain' }, ...GOALS.slice(0, g + 1).map((q, i) => h('li', { class: i < g ? 'done' : 'now' }, h('div', { class: 'q' }, q.problem), h('div', { class: 'a' }, i < g ? q.got : q.todo))), ...(g < GOALS.length - 1 ? [h('li', {}, h('div', { class: 'q' }, `この先に、あと${GOALS.length - 1 - g}個の困りごと`))] : [])),
+      h('p', { class: 'dim' }, `これからの時代: ${ERAS.map((e, i) => `${i + 1} ${e}`).join('、')}。この試作では、1、2と5の水車までを遊べます。`)]];
+  }
+  machineSheet(m: Machine): [string, Node[]] {
+    const sim = this.sim, me = this.me, d = BUILDS[m.b], put = (item: Item, n: number) => () => this.s.send({ k: 'put', id: m.id, item, n }), take = (item: Item, n: number) => () => this.s.send({ k: 'take', id: m.id, item, n });
+    const away = h('div', { class: 'btns' }, h('button', { class: 'quiet', onclick: () => { this.s.send({ k: 'remove', ids: [m.id] }); this.closeSheet(); } }, '片付ける（材料は全部戻る）')), row = (i: Item, label: string, v: string) => h('div', { class: 'line' }, this.icon(i), label, h('b', {}, v));
+    const net = sim.netInfo.get(m.id), rate = sim.net.get(m.id) || 0;
+    if (d.kind === 'burner') {
+      const clay = m.in!.clay || 0, out = m.out!.brick || 0, hc = sim.have(me, 'clay'), room = sim.room(m, 'clay'), busy = sim.busy(m), st = busy ? '焼いています' : out >= d.capOut! ? '焼けたレンガを取り出してください' : clay && !m.fuel ? '燃料がなくて止まっています' : !clay ? '粘土を入れてください' : '';
+      const fuels = (Object.keys(FUEL) as Item[]).filter(i => sim.have(me, i) > 0);
+      return [d.name, [h('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel ? 'badt' : '') }, st), h('div', { class: 'gauge live' }, h('i', {})), row('clay', '粘土', `${clay} / ${d.capIn}`), row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel! + (m.p! > 0 ? 1 : 0)}個ぶん`), row('brick', '焼けたレンガ', String(out)),
+        h('div', { class: 'btns' }, out ? h('button', { class: 'go', onclick: take('brick', 99) }, 'レンガを取り出す') : null, h('button', { class: out ? '' : 'go', disabled: !hc || room <= 0, onclick: put('clay', 99) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => h('button', { disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5) }, `${ITEMS[i].name}をくべる`)), fuels.length ? null : h('button', { disabled: true }, '燃料の枝か丸太がありません')), away]];
+    }
+    if (d.kind === 'store') {
+      const n = total(m.in), items = costList(m.in!), mine = costList(me.bag);
+      return [d.name, [h('div', { class: 'line' }, '入っている数', h('b', {}, `${n} / ${d.cap}`)), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * n) / d.cap!}%` })), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { onclick: take(i, 10) }, this.icon(i, 'big'), `${ITEMS[i].name} ${k}`))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
+        h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !mine.length || n >= d.cap!, onclick: () => { for (const [i, k] of mine) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), away].filter(Boolean)];
+    }
+    if (d.kind === 'site' && !m.done) {
+      const needs = costList(d.needs!).filter(([i, n]) => (m.in![i] || 0) < n), ready = needs.filter(([i]) => sim.have(me, i) > 0);
+      return [d.name, [h('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...costList(d.needs!).map(([i, n]) => { const v = m.in![i] || 0; return h('div', {}, row(i, ITEMS[i].name, `${v} / ${n}`), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * v) / n}%` }))); }), h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of ready) this.s.send({ k: 'put', id: m.id, item: i, n: Math.min(n, 999) }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), away]];
+    }
+    if (d.kind === 'maker') {
+      const out = m.out![d.item!] || 0, full = out >= d.capOut!, st = !rate ? '水車の力が届いていません。木の軸でつなぎます' : full ? 'いっぱいで止まっています。ベルトで倉庫へ運びます' : rate < 100 ? `力が足りず、${rate}%の速さで動いています` : '動いています';
+      return [d.name, [h('p', { class: 'msg ' + (rate && !full ? 'good' : 'badt') }, st), h('div', { class: 'gauge live' }, h('i', {})), row(d.item!, `できた${ITEMS[d.item!].name}`, `${out} / ${d.capOut}`), net && net.have ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !out, onclick: take(d.item!, 99) }, '取り出す')), away].filter(Boolean)];
+    }
+    return [d.name, [h('p', { class: 'msg' }, d.note), net ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, net && net.use > net.have && net.have ? h('p', { class: 'badt msg' }, '機械が多くて力が足りません。水車を増やしてつなぎます。') : null!, away].filter(Boolean)];
+  }
+  menuSheet(): [string, Node[]] {
+    const slots = h('div', {}); this.store.list(this.s.id).then(l => slots.append(...(l.length ? l.map(i => h('div', { class: 'item' }, h('span', {}), h('div', {}, h('div', { class: 't' }, new Date(i.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('div', { class: 's' }, `遊んだ時間 ${time(i.play * 100)}`)), h('div', { class: 'acts' }, h('button', { onclick: () => this.confirm('このセーブに戻しますか？', '今の世界は、控えとして残ります。', '戻す', async () => { const f = await this.store.load(this.s.id, i.slot); if (!f) return this.toast('このセーブは読めませんでした'); this.s.save(); f.at = Date.now(); this.closeSheet(); this.begin(f.id, f.world, this.s.epoch + 1); this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [h('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
+    return ['設定', [h('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), h('div', { class: 'btns' }, h('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), h('button', { onclick: () => { this.v.k = this.zoom0(); prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), h('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), h('h2', {}, '前のセーブ'), slots,
+      h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => this.confirm('最初からやり直しますか？', '新しい世界が始まります。今の世界には戻れなくなります。', '最初から', () => { this.closeSheet(); this.begin(rid(16), newWorld(7), 1); prefs.last = this.s.id; this.s.save(); }) }, '最初からやり直す')), h('p', { class: 'dim' }, `${APP_NAME} 試作 版 __VERSION__`)]];
+  }
+  confirm(title: string, text: string, yes: string, f: () => void) { const c = this.cover(h('h2', {}, title), h('p', {}, text), h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), h('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
+  showAway() { const a = this.s.awayInfo; if (!a) return; this.s.awayInfo = null; this.goalSig = ''; const c = this.cover(h('h2', {}, '留守の間にできた物'), h('p', {}, `${time(a.ms)}ぶん、機械が働きました。${a.capped ? '（進むのは8時間までです）' : ''}`), h('div', { class: 'chips' }, ...a.gain.map(([i, n]) => h('span', { class: 'chip ok' }, this.icon(i), `${ITEMS[i].name} +${n}`))), a.full ? h('p', { class: 'dim' }, '途中で倉庫がいっぱいになりました。倉庫を増やすと、もっとたまります。') : null, a.noFuel ? h('p', { class: 'dim' }, 'かまどは燃料が切れて止まっています。') : null, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続ける'))); }
+  finish() { const st = this.sim.w.stats, c = this.cover(h('h2', {}, '大水車が回り始めました！'), h('p', {}, '何も持っていなかった所から、川の力で動く工場ができました。試作はここまでです。'), h('div', { class: 'chips' }, h('span', { class: 'chip' }, `遊んだ時間 ${time(this.sim.w.play * 100)}`), h('span', { class: 'chip' }, this.icon('stone'), `機械が割った石 ${st['auto.stone'] || 0}`)), h('p', { class: 'dim' }, 'このまま工場を広げて遊べます。大水車には、機械を10台つなげます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続けて遊ぶ'))); }
+  openMachine(id: number) { const m = this.sim.byId.get(id); if (!m) return; if (m.b === 'belt' || m.b === 'shaft' || m.b === 'bridge') return; this.openSheet('machine', id); }
+
+  // ---- 建てる ----
+  beginTool(b: string) {
+    this.closeSheet(); this.w.stop(); this.stick = null; const line = LINE.has(b) || b === 'erase', g: Ghost = { b, x: -1, y: -1, ok: false }; if (line) { g.path = []; g.bad = new Set(); } if (b === 'erase') g.erase = new Set();
+    this.tool = { b, ghost: g, undo: [] };
+    if (!line) { const s = suggestSpot(this.sim, b, this.w.x, this.w.y); if (s) { this.setGhost(s[0], s[1]); this.v.cx = s[0] + BUILDS[b].w / 2; this.v.cy = s[1] + BUILDS[b].h / 2 + 1; this.tool.sug = true; } }
+    else if (b !== 'erase') { const p = suggestLine(this.sim, b); if (p) { g.path = p; this.tool.sug = true; const mid = p[p.length >> 1]; this.v.cx = mid[0] + .5; this.v.cy = mid[1] + 1.5; } }
+    $('build').hidden = false; this.hud(); this.toolbar();
+  }
+  endTool() { this.tool = null; $('build').hidden = true; this.goalSig = ''; this.hud(); }
+  setGhost(x: number, y: number) { const t = this.tool!, d = BUILDS[t.b]; t.ghost.x = Math.max(0, Math.min(W - d.w, x)); t.ghost.y = Math.max(0, Math.min(H - d.h, y)); t.ghost.ok = !this.sim.blocked(t.b, t.ghost.x, t.ghost.y); t.sug = false; }
+  toolbar() {
+    const t = this.tool; if (!t) return; const g = t.ghost, sim = this.sim, me = this.me, el = $('build'), small = (this.v.k * 16) / this.v.dpr < 20; let title: string, msg = '', cost: Node | null = null, ok = false, good = true, run = () => { };
+    if (t.b === 'erase') { const n = g.erase!.size; title = '片付ける'; msg = n ? `${n}個を片付けます。材料と中身は全部戻ります` : '片付けたい物を、触るかなぞります'; ok = n > 0; run = () => { this.s.send({ k: 'remove', ids: [...g.erase!] }); g.erase = new Set(); this.toolbar(); }; }
+    else {
+      const d = BUILDS[t.b]; title = d.name;
+      if (LINE.has(t.b)) {
+        const p = g.path!, fresh = p.filter(q => !(t.b === 'belt' && sim.machineAt(q[0], q[1])?.b === 'belt')); g.bad = new Set(fresh.filter(q => sim.blocked(t.b, q[0], q[1])).map(q => at(q[0], q[1]))); const can = costList(d.cost).every(([i, n]) => sim.have(me, i) >= n * fresh.length);
+        cost = p.length ? this.chips(d.cost, Math.max(1, fresh.length)) : this.chips(d.cost); ok = p.length > 0 && !g.bad.size && can; good = !g.bad.size && can;
+        const b0 = p.find(q => g.bad!.has(at(q[0], q[1]))); msg = !p.length ? (t.b === 'belt' ? '始まりから終わりへなぞります。物はなぞった向きに流れます' : t.b === 'shaft' ? '水車から機械までなぞります' : '川の上をなぞります') : b0 ? `赤いマス: ${sim.blocked(t.b, b0[0], b0[1])}` : !can ? '材料が足りません' : t.sug ? 'おすすめの線です。なぞると引き直せます' : '「決定」を押すと作ります';
+        run = () => this.s.send({ k: 'line', b: t.b, t: p });
+      } else { const why = g.x < 0 ? '置ける場所を触ってください' : sim.blocked(t.b, g.x, g.y), can = sim.can(me, d.cost); g.ok = !why; cost = this.chips(d.cost); ok = !why && can; good = ok; msg = why || (!can ? '材料が足りません' : t.sug ? 'おすすめの場所です。ほかの場所を触ると動かせます' : '「決定」を押すと置きます'); run = () => this.s.send({ k: 'build', b: t.b, x: g.x, y: g.y }); }
+    }
+    if (small) { ok = false; good = false; msg = '2本の指で広げて、もう少し大きくすると置けます'; }
+    el.replaceChildren(h('div', { class: 't' }, title), h('div', { class: 'w ' + (good ? '' : 'badt') }, msg), ...(cost ? [cost] : []), h('div', { class: 'btns' }, h('button', { class: 'quiet', onclick: () => this.endTool() }, t.undo.length ? 'おわる' : 'やめる'), t.undo.length ? h('button', { onclick: () => { const ids = t.undo.pop()!; this.s.send({ k: 'remove', ids }); this.toolbar(); } }, '1つ戻す') : null, h('button', { class: 'go', disabled: !ok, onclick: run }, '決定')));
+  }
+  // なぞった通りにマスをつなぐ。戻ると短くなる
+  trace(x: number, y: number, first: boolean) {
+    const t = this.tool!, g = t.ghost; if (!inMap(x, y)) return; t.sug = false;
+    if (t.b === 'erase') { const m = this.sim.machineAt(x, y); if (m) { if (first && g.erase!.has(m.id)) g.erase!.delete(m.id); else g.erase!.add(m.id); } this.toolbar(); return; }
+    if (first) { this.raw = [[x, y]]; } else { let [px, py] = this.raw[this.raw.length - 1]; let guard = 0; while ((px !== x || py !== y) && guard++ < 80) { if (Math.abs(x - px) >= Math.abs(y - py)) px += Math.sign(x - px); else py += Math.sign(y - py); const k = this.raw.findIndex(r => r[0] === px && r[1] === py); if (k >= 0) this.raw.length = k + 1; else if (this.raw.length < 120) this.raw.push([px, py]); } }
+    // 機械の上から始めたり終えたりした分は、向きだけに使う
+    const own = (q: [number, number]) => { const m = this.sim.machineAt(q[0], q[1]); return !!m && m.b !== t.b; }; let a = 0, b = this.raw.length; while (a < b && own(this.raw[a])) a++; while (b > a && own(this.raw[b - 1])) b--;
+    g.path = this.raw.slice(a, b).map((q, i) => { const n = this.raw[a + i + 1], p = this.raw[a + i - 1]; return [q[0], q[1], n ? dirOf(q[0], q[1], n[0], n[1]) : p ? dirOf(p[0], p[1], q[0], q[1]) : 1] as Tile; });
+    if (t.b === 'shaft') g.path = g.path.filter(q => this.sim.machineAt(q[0], q[1])?.b !== 'shaft'); this.toolbar();
+  }
+  raw: [number, number][] = [];
+
+  // ---- 指 ----
+  tileAt(x: number, y: number): [number, number] { const S = 16 * this.v.k; return [Math.floor((x * this.v.dpr - this.v.w / 2) / S + this.v.cx), Math.floor((y * this.v.dpr - this.v.h / 2) / S + this.v.cy)]; }
+  zoom0() { return Math.max(2, Math.round((40 * this.v.dpr) / 16)); }
+  resize() { const d = Math.min(3, devicePixelRatio || 1), w = Math.round(innerWidth * d), hh = Math.round(innerHeight * d), first = !this.v.w; this.v.dpr = d; this.v.w = this.canvas.width = w; this.v.h = this.canvas.height = hh; if (first) this.v.k = prefs.zoom || this.zoom0(); }
+  input() {
+    const c = this.canvas, pts = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>(); let mode: '' | 'tap' | 'walk' | 'pan' | 'ghost' | 'trace' | 'pinch' = '', dist = 0, k0 = 5, mid = [0, 0], grab = [0, 0], holding = false;
+    const S = () => (16 * this.v.k) / this.v.dpr, clamp = () => { this.v.cx = Math.max(0, Math.min(W, this.v.cx)); this.v.cy = Math.max(0, Math.min(H, this.v.cy)); };
+    addEventListener('pointerdown', () => { this.touching = true; }, true); for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { setTimeout(() => { this.touching = false; }, 60); }, true);
+    c.addEventListener('pointerdown', e => {
+      e.preventDefault(); if (!this.started || this.s.paused) return; if (this.sheet) { this.closeSheet(); return; } try { c.setPointerCapture(e.pointerId); } catch { /* 離れたあと */ }
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() }); const p = [...pts.values()];
+      if (p.length === 2) { if (mode === 'trace' && this.tool) { this.tool.ghost.path = []; this.toolbar(); } mode = 'pinch'; this.stick = null; if (holding) this.w.stop(); holding = false; dist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); k0 = this.v.k; mid = [(p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2]; return; }
+      if (p.length > 2) return; const [x, y] = this.tileAt(e.clientX, e.clientY);
+      if (this.tool) { const t = this.tool, g = t.ghost; if (g.path || g.erase) { mode = 'trace'; this.trace(x, y, true); } else { const d = BUILDS[t.b]; if (g.x >= 0 && x >= g.x && x < g.x + d.w && y >= g.y && y < g.y + d.h) { mode = 'ghost'; grab = [x - g.x, y - g.y]; } else mode = 'pan'; } return; }
+      mode = 'tap'; const i = this.pick(e.clientX, e.clientY); holding = false; const pid = e.pointerId; if (i >= 0) setTimeout(() => { if (mode === 'tap' && pts.has(pid)) { holding = this.w.gather(i, true); } }, 260);
+    });
+    c.addEventListener('pointermove', e => {
+      const p = pts.get(e.pointerId); if (!p) return; const px = p.x, py = p.y; p.x = e.clientX; p.y = e.clientY;
+      if (mode === 'pinch') { const q = [...pts.values()]; if (q.length < 2) return; const d = Math.hypot(q[0].x - q[1].x, q[0].y - q[1].y), m = [(q[0].x + q[1].x) / 2, (q[0].y + q[1].y) / 2]; const lo = Math.ceil(this.v.dpr), hi = Math.round(this.v.dpr * 5); this.v.k = Math.max(lo, Math.min(hi, Math.round((k0 * d) / Math.max(20, dist)))); if (this.tool) { this.v.cx -= (m[0] - mid[0]) / S(); this.v.cy -= (m[1] - mid[1]) / S(); clamp(); } mid = m; prefs.zoom = this.v.k; return; }
+      if (mode === 'trace') { const [x, y] = this.tileAt(e.clientX, e.clientY), l = this.raw[this.raw.length - 1]; if (this.tool?.b === 'erase' || !l || l[0] !== x || l[1] !== y) this.trace(x, y, false); return; }
+      if (mode === 'pan') { if (Math.hypot(p.x - p.sx, p.y - p.sy) > 8) { this.v.cx -= (p.x - px) / S(); this.v.cy -= (p.y - py) / S(); clamp(); } return; }
+      if (mode === 'ghost') { const [x, y] = this.tileAt(e.clientX, e.clientY), g = this.tool!.ghost; if (x - grab[0] !== g.x || y - grab[1] !== g.y) { this.setGhost(x - grab[0], y - grab[1]); this.toolbar(); } return; }
+      const dx = p.x - p.sx, dy = p.y - p.sy, l = Math.hypot(dx, dy); if (mode === 'tap' && l > (holding ? 24 : 11)) { mode = 'walk'; holding = false; this.w.stop(); }
+      if (mode === 'walk') { const m = Math.min(1, l / 42), d = this.v.dpr; this.stick = { x: p.sx * d, y: p.sy * d, dx: l ? (dx / l) * m : 0, dy: l ? (dy / l) * m : 0 }; }
+    });
+    const up = (e: PointerEvent, cancel: boolean) => {
+      const p = pts.get(e.pointerId); if (!p) return; pts.delete(e.pointerId); if (mode === 'pinch') { if (!pts.size) mode = ''; if (this.tool) this.toolbar(); return; } if (pts.size) return; const m = mode, tap = Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 12; mode = ''; this.stick = null; if (cancel) { if (holding) this.w.stop(); holding = false; return; }
+      if (this.tool) { if (m === 'pan' && tap) { const d = BUILDS[this.tool.b], [x, y] = this.tileAt(e.clientX, e.clientY); this.setGhost(x - (d.w > 2 ? 1 : 0), y - (d.h > 2 ? 1 : 0)); this.toolbar(); } return; }
+      if (m !== 'tap') return; if (holding) { holding = false; const a = this.w.act; if (a && a.t === 'gather') a.hold = false; return; }
+      const [x, y] = this.tileAt(e.clientX, e.clientY), i = this.pick(e.clientX, e.clientY); if (i >= 0) { if (!this.w.gather(i, false)) this.toast('そこへは歩いて行けません'); return; }
+      const mm = this.sim.machineAt(x, y) || this.sim.machineAt(x, y + 1); if (mm && !BUILDS[mm.b].walk) { if (!this.w.open(mm.id)) this.toast('そこへは歩いて行けません'); return; } this.w.go(x, y);
+    };
+    c.addEventListener('pointerup', e => up(e, false)); c.addEventListener('pointercancel', e => up(e, true));
+  }
+  // 指の下にある、集められる物。木は背が高いので、葉の所を触ってもよい
+  pick(cx: number, cy: number): number {
+    const [x, y] = this.tileAt(cx, cy), s = this.sim; if (!inMap(x, y)) return -1; const direct = at(x, y); if (s.grid[direct]) return -1; if (s.objAt(direct)) return direct; if (inMap(x, y + 1) && s.objAt(at(x, y + 1)) === O.tree) return at(x, y + 1); if (s.map.terr[direct] === T.clay) return direct;
+    // 小さい物は、少しずれて触っても拾える
+    const S = 16 * this.v.k, fx = (cx * this.v.dpr - this.v.w / 2) / S + this.v.cx, fy = (cy * this.v.dpr - this.v.h / 2) / S + this.v.cy; let best = -1, bd = .85; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!inMap(x + dx, y + dy)) continue; const o = s.objAt(at(x + dx, y + dy)); if (!o) continue; const d = Math.hypot(x + dx + .5 - fx, y + dy + .5 - fy); if (d < bd) { bd = d; best = at(x + dx, y + dy); } } return best;
+  }
+}
+const app = new App(); app.start();
+if (new URLSearchParams(location.search).has('debug')) (window as unknown as { app: App }).app = app;
+export type { App };
