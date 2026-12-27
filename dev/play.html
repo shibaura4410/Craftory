@@ -1,6 +1,6 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="robots" content="noindex"><title>自動で遊んで、途中の画面を見る（開発用）</title>
 <style>body{margin:0;background:#222;color:#eee;font:14px system-ui;display:flex;gap:16px}iframe{border:0;background:#000}#side{padding:12px;width:180px}button{display:block;margin:4px 0;width:100%;min-height:34px}pre{white-space:pre-wrap;font-size:12px}</style>
-<div id="side"></div><script src="../test/ui-play.js?r=3"></script><script>
+<div id="side"></div><script>document.write(`<script src="../test/ui-play.js?t=${Date.now()}"><\/script>`)</script><script>
 // ?to=belt で、その目標が始まる所まで早送りで遊ぶ。本物のブラウザの部品と、本物の指の操作の知らせを使う
 const q = new URLSearchParams(location.search), side = document.getElementById('side'), f = document.createElement('iframe'), out = document.createElement('pre');
 f.style.cssText = `width:${q.get('w') || 390}px;height:${q.get('h') || 844}px`; f.src = '../?debug=1&as=p' + Date.now().toString(36); document.body.prepend(f); out.id = 'out'; side.append(out);
