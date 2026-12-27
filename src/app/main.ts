@@ -40,7 +40,7 @@ class App {
   }
   title() {
     this.begin(rid(16), newWorld(7), 1); this.s.paused = true;
-    const c = this.cover(h('h1', {}, APP_NAME), h('p', {}, '何も持たない所から、工場を広げていくゲームです。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
+    const c = this.cover(h('h1', {}, APP_NAME), h('p', {}, h('span', { class: 'nb' }, '何も持たない所から、'), h('span', { class: 'nb' }, '工場を広げていくゲームです。')), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
   }
   linkId() { return (location.hash.match(/^#w=([a-z0-9]{12,24})$/) || [])[1] || ''; }
   // 招待リンクから初めて来た時
@@ -100,8 +100,9 @@ class App {
     for (const f of this.fx) f.t -= dt * .9; this.fx = this.fx.filter(f => f.t > 0); for (const [i, v] of this.hits) { if (v - dt * 3 <= 0) this.hits.delete(i); else this.hits.set(i, v - dt * 3); }
     if (!this.tool) { const q = 1 - Math.pow(.002, dt); this.v.cx += (this.w.x - this.v.cx) * q; this.v.cy += (this.w.y - this.v.cy) * q; }
     if (this.now - this.markAt > .4) { this.markAt = this.now; this.mark = this.tool || !this.started ? null : this.findMark(); this.hud(); this.refresh(); }
-    this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, far: false });
+    this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, top: this.topY, far: false });
   }
+  topY = 120;
   people(): Person[] { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party!.net.alive(m.slot), tool: m.tool })) : []; return [...friends, ...this.self()]; }
   self(): Person[] { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === O.tree || (w.swing > 0 && w.last === O.tree) ? 'axe' : o === O.boulder || (w.swing > 0 && w.last === O.boulder) ? 'hammer' : undefined }]; }
   look(id: string) { return Math.max(0, Object.keys(this.sim.w.players).indexOf(id)) % 4; }
@@ -113,7 +114,7 @@ class App {
     if (e.k === 'done') return;
     if (e.p !== this.s.me) { const n = this.sim.w.players[e.p]?.name || '友だち'; if (e.k === 'built' && !LINE.has(e.b)) this.toast(`${n}さんが${BUILDS[e.b].name}を置きました`); if (e.k === 'made' && RECIPES[e.r].tool) this.toast(`${n}さんが${RECIPES[e.r].name}を作りました`); this.w.unstick(); return; }
     const pop = (x: number, y: number, icon: string, text: string) => { const same = this.fx.filter(f => f.t > .75 && Math.abs(f.x - x) < 1).length; this.fx.push({ t: 1.2 + same * .15, x, y: y - same * .55, icon, text }); };
-    if (e.k === 'got') pop(e.i % W + .5, ((e.i / W) | 0) + .2, e.item, `+${e.n}`);
+    if (e.k === 'got') pop(this.w.x, this.w.y - .9, e.item, `+${e.n}`);
     if (e.k === 'moved') { const m = this.sim.byId.get(e.id); if (m) pop(m.x + BUILDS[m.b].w / 2, m.y, e.item, `${e.put ? '−' : '+'}${e.n}`); this.refresh(true); }
     if (e.k === 'made') { const r = RECIPES[e.r]; pop(this.w.x, this.w.y - .9, r.item || r.tool!, r.item ? `+${e.n * r.n!}` : r.name); if (r.tool) this.toast(`${r.name}を作りました。${r.note}`); this.refresh(true); }
     if (e.k === 'built') { if (this.tool) { if (e.ids.length) this.tool.undo.push(e.ids); if (LINE.has(e.b)) { this.tool.ghost.path = []; this.tool.sug = false; this.toolbar(); } else this.endTool(); } this.w.unstick(); }
@@ -149,7 +150,7 @@ class App {
   // ---- 部品 ----
   icon(id: string, cls = '') { const sp = this.art.icons[id]; if (!this.urls[id]) this.urls[id] = sp.c.toDataURL(); return h('img', { class: 'ic ' + cls, src: this.urls[id], alt: '', draggable: 'false' }); }
   pic(b: string) { const n = b === 'bridge' ? 'bridge' : b === 'shaft' ? 'shaft10_0' : this.art.s[b] ? b : b + '0', key = 's:' + n; if (!this.urls[key]) this.urls[key] = this.art.s[n].c.toDataURL(); return h('img', { class: 'ic pic', src: this.urls[key], alt: '', draggable: 'false' }); }
-  chips(cost: Cost, mult = 1, got?: (i: Item) => number) { return h('div', { class: 'chips' }, ...costList(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return h('span', { class: 'chip ' + (ok ? 'ok' : 'ng') }, this.icon(i), `${ITEMS[i].name} ${Math.min(v, 999)}/${n * mult}`); })); }
+  chips(cost: Cost, mult = 1, got?: (i: Item) => number, short = false) { return h('div', { class: 'chips' }, ...costList(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return h('span', { class: 'chip ' + (ok ? 'ok' : 'ng'), 'aria-label': `${ITEMS[i].name} ${v}/${n * mult}` }, this.icon(i), `${short ? '' : ITEMS[i].name + ' '}${Math.min(v, 999)}/${n * mult}`); })); }
   toast(t: string, gold = false) { const e = h('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
   cover(...kids: (Node | null)[]) { const c = h('div', { class: 'cover' }, h('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
   layout() {
@@ -168,9 +169,9 @@ class App {
     const n = Math.min(g.count.n, sim.w.stats[g.count.s] || 0), site = g.id === 'big' ? sim.w.m.find(m => m.b === 'bigwheel') : undefined, cost = g.make && !me.tools[g.make as Tool] ? RECIPES[g.make].cost : g.build ? BUILDS[g.build].cost : null, act = this.goalAct(g, cost, site);
     const gs = JSON.stringify([g.id, n, cost && costList(cost).map(([i]) => sim.have(me, i)), site?.in, act && act[0], this.hintOpen]); if (gs === this.goalSig || this.touching) return; this.goalSig = gs;
     el.replaceChildren(h('div', { class: 'why' }, g.problem), h('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [h('div', { class: 'hint' }, g.hint)] : []),
-      h('div', { class: 'row' }, site ? this.chips(BUILDS.bigwheel.needs!, 1, i => site.in![i] || 0) : cost ? this.chips(cost) : g.count.n > 1 ? h('span', { class: 'n' }, `${n} / ${g.count.n}`) : h('span', {}), act ? h('button', { class: 'go', onclick: (e: Event) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
+      h('div', { class: 'row' }, site ? this.chips(BUILDS.bigwheel.needs!, 1, i => site.in![i] || 0, true) : cost ? this.chips(cost, 1, undefined, true) : g.count.n > 1 ? h('span', { class: 'n' }, `${n} / ${g.count.n}`) : h('span', {}), act ? h('button', { class: 'go', onclick: (e: Event) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
     const craft = Object.entries(RECIPES).some(([k, r]) => r.tool && sim.unlocked(k) && !me.tools[r.tool] && sim.can(me, r.cost)), build = !!g.build && sim.can(me, BUILDS[g.build].cost) && !site;
-    this.dot('b-craft', craft); this.dot('b-build', build);
+    this.topY = el.getBoundingClientRect().bottom + 24; this.dot('b-craft', craft); this.dot('b-build', build);
   }
   dot(id: string, on: boolean) { const b = $(id), d = b.querySelector('.dot'); if (on && !d) b.append(h('span', { class: 'dot' })); if (!on && d) d.remove(); }
   // 上の帯のボタン。今すぐできる次の一歩だけを出す

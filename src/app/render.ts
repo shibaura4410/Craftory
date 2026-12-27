@@ -8,7 +8,7 @@ export interface Person { x: number; y: number; dir: string; step: number; movin
 export interface Ghost { b: string; x: number; y: number; ok: boolean; path?: [number, number, number][]; bad?: Set<number>; erase?: Set<number> }
 export interface Fx { t: number; x: number; y: number; icon?: string; text: string; color?: string }
 export interface View { cx: number; cy: number; k: number; w: number; h: number; dpr: number }
-export interface Scene { sim: Sim; view: View; alpha: number; time: number; people: Person[]; ghost: Ghost | null; mark: { x: number; y: number; big?: boolean } | null; fx: Fx[]; hits: Map<number, number>; stick: { x: number; y: number; dx: number; dy: number } | null; far: boolean }
+export interface Scene { sim: Sim; view: View; alpha: number; time: number; people: Person[]; ghost: Ghost | null; mark: { x: number; y: number; big?: boolean } | null; fx: Fx[]; hits: Map<number, number>; stick: { x: number; y: number; dx: number; dy: number } | null; top: number; far: boolean }
 
 export class Renderer {
   ground!: HTMLCanvasElement; seed = -1; sorted: { y: number; f: () => void }[] = [];
@@ -46,7 +46,7 @@ export class Renderer {
     this.sorted.sort((a, b) => a.y - b.y); for (const o of this.sorted) o.f();
     for (const f of over) f();
     if (s.ghost) this.ghost(s, s.ghost, ox, oy, S, time);
-    if (s.mark) this.mark(s.mark, X, Y, v, time);
+    if (s.mark) this.mark(s.mark, X, Y, v, time, s.top);
     for (const f of s.fx) { const a = Math.min(1, f.t * 2.5), px = X(f.x), py = Y(f.y) - (1.2 - f.t) * 22 * k; g.globalAlpha = a; this.label(f.text, px + (f.icon ? 7 * k : 0), py, k, f.color || '#fff'); if (f.icon && art.icons[f.icon]) { g.font = `700 ${this.fs(v)}px ${this.font}`; const w = g.measureText(f.text).width; put(art.icons[f.icon], px + 6 * k - w / 2 - 13 * k, py - 9 * k); } g.globalAlpha = 1; }
     if (s.stick) { const q = s.stick, r = 46 * v.dpr; g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2 * v.dpr; g.beginPath(); g.arc(q.x, q.y, r, 0, 7); g.stroke(); g.fillStyle = 'rgba(255,255,255,.45)'; g.beginPath(); g.arc(q.x + q.dx * r, q.y + q.dy * r, 18 * v.dpr, 0, 7); g.fill(); }
   }
@@ -111,8 +111,8 @@ export class Renderer {
     g.strokeStyle = h.ok ? '#fff' : '#ff8d7d'; g.lineWidth = 2 * v.dpr; g.strokeRect(ox + h.x * S, oy + h.y * S, d.w * S, d.h * S);
   }
   // 次に行く所の矢印。画面の外なら、端で向きを示す
-  mark(m: { x: number; y: number; big?: boolean }, X: (n: number) => number, Y: (n: number) => number, v: View, time: number) {
-    const g = this.g, k = v.k, px = X(m.x), py = Y(m.y), pad = 30 * v.dpr, top = 170 * v.dpr, bot = 190 * v.dpr, bob = Math.round((Math.sin(time * 5) + 1) * 2) * k;
+  mark(m: { x: number; y: number; big?: boolean }, X: (n: number) => number, Y: (n: number) => number, v: View, time: number, topCss: number) {
+    const g = this.g, k = v.k, px = X(m.x), py = Y(m.y), pad = 30 * v.dpr, top = topCss * v.dpr, bot = 150 * v.dpr, bob = Math.round((Math.sin(time * 5) + 1) * 2) * k;
     const inside = px > pad && px < v.w - pad && py > top && py < v.h - bot, r = 5 * k;
     const tri = (a: number, x: number, y: number, z: number) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, z); g.lineTo(-z * .9, -z * .6); g.lineTo(z * .9, -z * .6); g.closePath(); g.lineWidth = 2.5 * k; g.lineJoin = 'round'; g.strokeStyle = '#2b2433'; g.stroke(); g.fillStyle = '#ffd75e'; g.fill(); g.restore(); };
     if (inside) { tri(0, px, py - (m.big ? 30 : 16) * k - bob, r); return; }

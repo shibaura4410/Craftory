@@ -96,3 +96,5 @@ textarea{width:100%;font-size:14px;-webkit-user-select:text;user-select:text}
 #wait .btns{flex-direction:column}
 .body h2{margin:18px 0 4px}
 .body>h2:first-child{margin-top:4px}
+.nb{display:inline-block}
+#goal .chip{padding-right:7px}

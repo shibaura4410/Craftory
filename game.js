@@ -48,6 +48,7 @@ class App {
         this.shareAt = 0;
         this.hiddenAt = 0;
         this.lock = null;
+        this.topY = 120;
         this.raw = [];
     }
     get sim() { return this.s.sim; }
@@ -92,7 +93,7 @@ class App {
     title() {
         this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1);
         this.s.paused = true;
-        const c = this.cover((0, dom_1.h)('h1', {}, config_1.APP_NAME), (0, dom_1.h)('p', {}, '何も持たない所から、工場を広げていくゲームです。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); save_1.prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
+        const c = this.cover((0, dom_1.h)('h1', {}, config_1.APP_NAME), (0, dom_1.h)('p', {}, (0, dom_1.h)('span', { class: 'nb' }, '何も持たない所から、'), (0, dom_1.h)('span', { class: 'nb' }, '工場を広げていくゲームです。')), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); save_1.prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
     }
     linkId() { return (location.hash.match(/^#w=([a-z0-9]{12,24})$/) || [])[1] || ''; }
     // 招待リンクから初めて来た時
@@ -279,7 +280,7 @@ class App {
             this.hud();
             this.refresh();
         }
-        this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, far: false });
+        this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, top: this.topY, far: false });
     }
     people() { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party.net.alive(m.slot), tool: m.tool })) : []; return [...friends, ...this.self()]; }
     self() { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === data_1.O.tree || (w.swing > 0 && w.last === data_1.O.tree) ? 'axe' : o === data_1.O.boulder || (w.swing > 0 && w.last === data_1.O.boulder) ? 'hammer' : undefined }]; }
@@ -318,7 +319,7 @@ class App {
         }
         const pop = (x, y, icon, text) => { const same = this.fx.filter(f => f.t > .75 && Math.abs(f.x - x) < 1).length; this.fx.push({ t: 1.2 + same * .15, x, y: y - same * .55, icon, text }); };
         if (e.k === 'got')
-            pop(e.i % map_1.W + .5, ((e.i / map_1.W) | 0) + .2, e.item, `+${e.n}`);
+            pop(this.w.x, this.w.y - .9, e.item, `+${e.n}`);
         if (e.k === 'moved') {
             const m = this.sim.byId.get(e.id);
             if (m)
@@ -436,7 +437,7 @@ class App {
         this.urls[id] = sp.c.toDataURL(); return (0, dom_1.h)('img', { class: 'ic ' + cls, src: this.urls[id], alt: '', draggable: 'false' }); }
     pic(b) { const n = b === 'bridge' ? 'bridge' : b === 'shaft' ? 'shaft10_0' : this.art.s[b] ? b : b + '0', key = 's:' + n; if (!this.urls[key])
         this.urls[key] = this.art.s[n].c.toDataURL(); return (0, dom_1.h)('img', { class: 'ic pic', src: this.urls[key], alt: '', draggable: 'false' }); }
-    chips(cost, mult = 1, got) { return (0, dom_1.h)('div', { class: 'chips' }, ...(0, sim_1.costList)(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return (0, dom_1.h)('span', { class: 'chip ' + (ok ? 'ok' : 'ng') }, this.icon(i), `${data_1.ITEMS[i].name} ${Math.min(v, 999)}/${n * mult}`); })); }
+    chips(cost, mult = 1, got, short = false) { return (0, dom_1.h)('div', { class: 'chips' }, ...(0, sim_1.costList)(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return (0, dom_1.h)('span', { class: 'chip ' + (ok ? 'ok' : 'ng'), 'aria-label': `${data_1.ITEMS[i].name} ${v}/${n * mult}` }, this.icon(i), `${short ? '' : data_1.ITEMS[i].name + ' '}${Math.min(v, 999)}/${n * mult}`); })); }
     toast(t, gold = false) { const e = (0, dom_1.h)('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3)
         box.firstChild.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
     cover(...kids) { const c = (0, dom_1.h)('div', { class: 'cover' }, (0, dom_1.h)('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
@@ -475,8 +476,9 @@ class App {
         if (gs === this.goalSig || this.touching)
             return;
         this.goalSig = gs;
-        el.replaceChildren((0, dom_1.h)('div', { class: 'why' }, g.problem), (0, dom_1.h)('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [(0, dom_1.h)('div', { class: 'hint' }, g.hint)] : []), (0, dom_1.h)('div', { class: 'row' }, site ? this.chips(data_1.BUILDS.bigwheel.needs, 1, i => site.in[i] || 0) : cost ? this.chips(cost) : g.count.n > 1 ? (0, dom_1.h)('span', { class: 'n' }, `${n} / ${g.count.n}`) : (0, dom_1.h)('span', {}), act ? (0, dom_1.h)('button', { class: 'go', onclick: (e) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
+        el.replaceChildren((0, dom_1.h)('div', { class: 'why' }, g.problem), (0, dom_1.h)('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [(0, dom_1.h)('div', { class: 'hint' }, g.hint)] : []), (0, dom_1.h)('div', { class: 'row' }, site ? this.chips(data_1.BUILDS.bigwheel.needs, 1, i => site.in[i] || 0, true) : cost ? this.chips(cost, 1, undefined, true) : g.count.n > 1 ? (0, dom_1.h)('span', { class: 'n' }, `${n} / ${g.count.n}`) : (0, dom_1.h)('span', {}), act ? (0, dom_1.h)('button', { class: 'go', onclick: (e) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
         const craft = Object.entries(data_1.RECIPES).some(([k, r]) => r.tool && sim.unlocked(k) && !me.tools[r.tool] && sim.can(me, r.cost)), build = !!g.build && sim.can(me, data_1.BUILDS[g.build].cost) && !site;
+        this.topY = el.getBoundingClientRect().bottom + 24;
         this.dot('b-craft', craft);
         this.dot('b-build', build);
     }
@@ -601,7 +603,7 @@ class App {
         const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
         return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
                 ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 02fe2084`)]];
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 f811f6b7`)]];
     }
     confirm(title, text, yes, f) { const c = this.cover((0, dom_1.h)('h2', {}, title), (0, dom_1.h)('p', {}, text), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
     showAway() { const a = this.s.awayInfo; if (!a)
@@ -2348,7 +2350,7 @@ class Renderer {
         if (s.ghost)
             this.ghost(s, s.ghost, ox, oy, S, time);
         if (s.mark)
-            this.mark(s.mark, X, Y, v, time);
+            this.mark(s.mark, X, Y, v, time, s.top);
         for (const f of s.fx) {
             const a = Math.min(1, f.t * 2.5), px = X(f.x), py = Y(f.y) - (1.2 - f.t) * 22 * k;
             g.globalAlpha = a;
@@ -2552,8 +2554,8 @@ class Renderer {
         g.strokeRect(ox + h.x * S, oy + h.y * S, d.w * S, d.h * S);
     }
     // 次に行く所の矢印。画面の外なら、端で向きを示す
-    mark(m, X, Y, v, time) {
-        const g = this.g, k = v.k, px = X(m.x), py = Y(m.y), pad = 30 * v.dpr, top = 170 * v.dpr, bot = 190 * v.dpr, bob = Math.round((Math.sin(time * 5) + 1) * 2) * k;
+    mark(m, X, Y, v, time, topCss) {
+        const g = this.g, k = v.k, px = X(m.x), py = Y(m.y), pad = 30 * v.dpr, top = topCss * v.dpr, bot = 150 * v.dpr, bob = Math.round((Math.sin(time * 5) + 1) * 2) * k;
         const inside = px > pad && px < v.w - pad && py > top && py < v.h - bot, r = 5 * k;
         const tri = (a, x, y, z) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, z); g.lineTo(-z * .9, -z * .6); g.lineTo(z * .9, -z * .6); g.closePath(); g.lineWidth = 2.5 * k; g.lineJoin = 'round'; g.strokeStyle = '#2b2433'; g.stroke(); g.fillStyle = '#ffd75e'; g.fill(); g.restore(); };
         if (inside) {

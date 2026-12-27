@@ -16,7 +16,7 @@ class El {
   querySelector(s) { const last = s.split(' ').pop().split('.').filter(Boolean); return this.all(e => last.every(c => e.className.split(' ').includes(c)) || e.tagName === s.split(' ').pop())[0] || null; }
   get textContent() { return this.kids.map(k => (typeof k === 'string' ? k : k.textContent)).join(''); }
   get shown() { for (let n = this; n; n = n.parent) if (n.hidden) return false; return true; }
-  setPointerCapture() {} focus() {} select() {}
+  getBoundingClientRect() { return { bottom: 150, top: 8 }; } setPointerCapture() {} focus() {} select() {}
 }
 function boot(o = {}) {
   const body = new El('body'), view = new El('canvas'), ui = new El('div'); view.attrs.id = 'view'; ui.attrs.id = 'ui'; body.append(view, ui); const real = canvasLib.createCanvas(10, 10);
