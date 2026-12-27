@@ -1,9 +1,10 @@
 import { APP_NAME } from '../core/config';
-import { BUILDS, Cost, FUEL, GOALS, Item, ITEM_IDS, ITEMS, LINE, O, RECIPES, T, Tool } from '../core/data';
+import { BUILDS, Cost, defOf, FUEL, GOALS, Item, ITEM_IDS, ITEMS, LINE, O, RECIPES, T, Tool } from '../core/data';
 import { at, H, inMap, W } from '../core/map';
 import { dirOf, suggestLine, suggestSpot, Tile } from '../core/path';
 import { costList, Ev, Machine, newWorld, Sim, total } from '../core/sim';
 import { makeArt, Mk } from './art';
+import { Line, MAX_TEXT } from './chat';
 import { h, morph } from './dom';
 import { Fx, Ghost, Person, Renderer, View } from './render';
 import { Party } from './party';
@@ -15,6 +16,9 @@ const mk: Mk = (w, hh) => { const c = document.createElement('canvas'); c.width 
 const $ = (id: string) => document.getElementById(id)!;
 const ERAS = ['石器と火', '土器と農業', '銅と青銅', '鉄', '水車と風車', '石炭と蒸気', '鋼・電気・石油', '電子', '核融合発電', '月の工場', '宇宙エレベーター', '太陽を囲む発電所'];
 const time = (ms: number) => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${Math.max(1, m)}分`; };
+
+const num = (n: number) => n.toLocaleString('ja-JP');
+const short = (t: string, n: number) => { const a = [...t]; return a.length > n ? a.slice(0, n).join('') + '…' : t; };
 
 class App {
   canvas = $('view') as HTMLCanvasElement; ui = $('ui'); art = makeArt(mk); r = new Renderer(this.canvas.getContext('2d', { alpha: false })!, this.art, mk);
@@ -29,7 +33,7 @@ class App {
 
   // ---- 始まり ----
   start() {
-    document.title = APP_NAME; this.layout(); this.resize(); addEventListener('resize', () => this.resize()); this.input();
+    document.title = APP_NAME; this.layout(); this.resize(); addEventListener('resize', () => { this.resize(); this.fit(); }); for (const n of ['resize', 'scroll']) window.visualViewport?.addEventListener(n, () => this.fit()); this.input();
     addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('dblclick', e => e.preventDefault());
     document.addEventListener('visibilitychange', () => this.visible(!document.hidden)); addEventListener('pagehide', () => { if (!this.started) return; this.sync(true); this.party?.leave(); this.s.save(); });
     addEventListener('storage', e => { if (e.key === `${NS}.open` && e.newValue && e.newValue !== this.tab && this.started) this.elsewhere(); });
@@ -55,13 +59,14 @@ class App {
     const s = this.s; let first = true;
     new Party(s, prefs.name || '名なし', has, {
       adopt: (w, why) => { const x = this.w.x, y = this.w.y, stay = s.sim.w.players[s.me] && why !== 'join'; s.sim = new Sim(w); this.goalSig = this.bagSig = ''; if (!this.me) return; if (!stay) { this.w.x = this.me.x / 100; this.w.y = this.me.y / 100; this.v.cx = this.w.x; this.v.cy = this.w.y; this.goalShown = w.goal; } else { this.w.x = x; this.w.y = y; } this.w.stop(); this.w.unstick(); prefs.last = s.id; s.save(); if (why === 'newer') this.toast('進んでいる方の世界に合わせました。前の世界は控えに残っています'); },
-      lead: () => { const at = this.hiddenAt || (first ? s.savedAt : 0); this.hiddenAt = 0; if (at) s.catchUp(at); this.showAway(); s.save(); if (!first && this.party!.count > 1) this.toast('世界を引きつぎました'); first = false; }, status: () => this.netHud(), toast: t => { if (this.started) this.toast(t); } });
+      lead: () => { const at = this.hiddenAt || (first ? s.savedAt : 0); this.hiddenAt = 0; if (at) s.catchUp(at); this.showAway(); s.save(); if (!first && this.party!.count > 1) this.toast('世界を引きつぎました'); first = false; }, status: () => this.netHud(), toast: t => { if (this.started) this.toast(t); }, chat: (l, old) => this.heard(l, old) });
     this.netHud();
   }
   netSig = ''; shareAt = 0;
   netHud() {
-    const p = this.party, el = $('net'), n = p ? p.count : 1, st = p ? p.status : ''; if (p && p.role !== 'seek') this.hiddenAt = this.party!.hidden ? this.hiddenAt : 0; const slow = !!st && !!p && Date.now() - p.seeking > 6000, sig = [!!p, n, st, slow, this.started].join(); if (sig === this.netSig) return; this.netSig = sig;
-    el.hidden = !p || !this.started || !!this.tool; el.replaceChildren(p ? `${n}人` : ''); const w = $('wait'); w.hidden = !st || !this.started; if (!st) return;
+    const p = this.party, el = $('net'), n = p ? p.count : 1, st = p ? p.status : ''; if (p && p.role !== 'seek') this.hiddenAt = this.party!.hidden ? this.hiddenAt : 0; const slow = !!st && !!p && Date.now() - p.seeking > 6000, sig = [!!p, n, st, slow, this.started, !!this.tool, this.unread, this.chatOn].join(); if (sig === this.netSig) return; this.netSig = sig;
+    el.hidden = !p || !this.started || !!this.tool; el.replaceChildren(p ? `${n}人` : ''); const tk = $('talk'); tk.hidden = el.hidden || this.chatOn; tk.replaceChildren('話す', this.unread ? h('span', { class: 'badge' }, this.unread > 9 ? '9+' : String(this.unread)) : ''); const w = $('wait'); w.hidden = !st || !this.started; if (!st) return;
+    if (p!.newer) { w.replaceChildren(h('div', { class: 't' }, st), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => this.reopen() }, '開き直す'))); return; }
     w.replaceChildren(h('div', { class: 't' }, st), ...(slow && !p!.full ? [h('div', { class: 'btns' }, h('button', { onclick: () => { p!.net.retryAll(); p!.seeking = Date.now(); if (!p!.net.ready) p!.net.open(); this.netSig = ''; } }, 'もう一度つなぐ'), p!.has ? h('button', { class: 'quiet', onclick: () => this.confirm('1人で続けますか？', '友だちが遊んでいる時は、世界が2つに分かれます。次につながった時に、長く遊んだ方の世界に合わせます。もう片方は控えに残ります。', '1人で続ける', () => p!.alone()) }, '1人で続ける') : prefs.worlds().length ? h('button', { class: 'quiet', onclick: () => { const o = prefs.worlds().find(q => q.id !== this.s.id); if (o) prefs.last = o.id; location.reload(); } }, '自分の世界に戻る') : null)] : []));
   }
   invite() {
@@ -70,9 +75,11 @@ class App {
     const name = h('input', { id: 'name', maxlength: '8', autocomplete: 'off', placeholder: '8文字まで' }); name.value = prefs.name;
     const c = this.cover(h('h2', {}, '友だちと遊ぶ'), h('p', {}, '招待リンクを知っている人が、この世界に入れます。4人までです。'), h('label', { for: 'name' }, 'あなたの名前'), name, h('p', { class: 'dim' }, 'スマホ同士を直接つなぐため、ネット上の番号（IPアドレス）が相手に伝わります。知っている友だちにだけ送ってください。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); if (!this.party) { this.s.shared = true; this.s.save(); this.join(true); } void send(); } }, '招待リンクを送る'), h('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる')));
   }
+  // 新しい版で開き直す。今の世界の続きから始まる
+  reopen() { this.sync(true); this.party?.leave(); this.s.save(); const q = new URLSearchParams(location.search); q.set('r', Date.now().toString(36)); location.replace(`${location.pathname}?${q}${this.s.shared ? '#w=' + this.s.id : ''}`); }
   setName() { const n = prefs.name || '名なし'; this.s.send({ k: 'join', name: n }); this.party?.rename(n); }
   begin(id: string, world: ReturnType<typeof newWorld>, epoch: number) {
-    this.s = new Session(id, world, prefs.me(), this.store, epoch); if (!this.me) { this.s.send({ k: 'join', name: prefs.name || 'あなた' }); this.sim.step(this.s.queue.splice(0)); this.sim.events = []; }
+    this.closeChat(); this.unread = 0; this.says.clear(); this.s = new Session(id, world, prefs.me(), this.store, epoch); if (!this.me) { this.s.send({ k: 'join', name: prefs.name || 'あなた' }); this.sim.step(this.s.queue.splice(0)); this.sim.events = []; }
     this.w = new Walker(() => this.sim); this.w.x = this.me.x / 100; this.w.y = this.me.y / 100; this.w.unstick(); this.v.cx = this.w.x; this.v.cy = this.w.y; this.goalShown = this.sim.w.goal; this.goalSig = this.bagSig = '';
     if (!this.last) { this.last = performance.now(); requestAnimationFrame(t => this.frame(t)); }
   }
@@ -98,20 +105,21 @@ class App {
     }
     if (this.party) { this.party.glide(dt); if (this.now - this.shareAt > .1 && !this.s.paused) { this.shareAt = this.now; const q = this.self()[0]; this.party.net.fastAll({ t: 'p', x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100, d: q.dir, m: q.moving ? 1 : 0, s: q.swing > .7 ? 1 : 0, o: q.tool }); } }
     for (const f of this.fx) f.t -= dt * .9; this.fx = this.fx.filter(f => f.t > 0); for (const [i, v] of this.hits) { if (v - dt * 3 <= 0) this.hits.delete(i); else this.hits.set(i, v - dt * 3); }
-    if (!this.tool) { const q = 1 - Math.pow(.002, dt); this.v.cx += (this.w.x - this.v.cx) * q; this.v.cy += (this.w.y - this.v.cy) * q; }
+    if (!this.tool) { const q = 1 - Math.pow(.002, dt); this.v.cx += (this.w.x - this.v.cx) * q; this.v.cy += (this.w.y + this.camY / (16 * this.v.k) - this.v.cy) * q; }
     if (this.now - this.markAt > .4) { this.markAt = this.now; this.mark = this.tool || !this.started ? null : this.findMark(); this.hud(); this.refresh(); }
-    this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, top: this.topY, far: false });
+    this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.typing ? null : this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, top: this.topY, far: false });
   }
   topY = 120;
-  people(): Person[] { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party!.net.alive(m.slot), tool: m.tool })) : []; return [...friends, ...this.self()]; }
-  self(): Person[] { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === O.tree || (w.swing > 0 && w.last === O.tree) ? 'axe' : o === O.boulder || (w.swing > 0 && w.last === O.boulder) ? 'hammer' : undefined }]; }
+  people(): Person[] { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party!.net.alive(m.slot), tool: m.tool, say: this.saying(m.pid) })) : []; return [...friends, ...this.self()]; }
+  self(): Person[] { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, say: this.saying(this.s.me), tool: o === O.tree || (w.swing > 0 && w.last === O.tree) ? 'axe' : o === O.boulder || (w.swing > 0 && w.last === O.boulder) ? 'hammer' : undefined }]; }
   look(id: string) { return Math.max(0, Object.keys(this.sim.w.players).indexOf(id)) % 4; }
   sync(force = false) { if (!force && this.now - this.posAt < 5) return; this.posAt = this.now; const x = Math.round(this.w.x * 100), y = Math.round(this.w.y * 100); if (this.me && (this.me.x !== x || this.me.y !== y)) { if (force) { this.me.x = x; this.me.y = y; } else this.s.send({ k: 'pos', x, y }); } }
   hit(i: number) { this.hits.set(i, 1); this.s.send({ k: 'hit', i }); }
 
   event(e: Ev) {
-    if (e.k === 'goal') { const g = GOALS[e.g]; this.toast(g.got, true); if (this.tool) this.endTool(); this.goalSig = ''; if (e.g === GOALS.length - 1) this.finish(); return; }
+    if (e.k === 'goal') { const g = GOALS[e.g]; this.toast(g.got, true); if (this.tool) this.endTool(); this.goalSig = ''; if (g.id === 'big' || e.g === GOALS.length - 1) this.finish(g.id === 'big'); return; }
     if (e.k === 'done') return;
+    if (e.k === 'up') { const m = this.sim.byId.get(e.id); if (m) this.fx.push({ t: 1.4, x: m.x + BUILDS[m.b].w / 2, y: m.y, text: `レベル${e.lv}`, color: '#ffd75e' }); if (this.sheet?.kind === 'machine' && this.sheet.id) this.openSheet('machine', this.sheet.id); this.toast(`${e.p === this.s.me ? '' : `${this.sim.w.players[e.p]?.name || '友だち'}さんが`}${BUILDS[e.b].name}をレベル${e.lv}に強化しました`, e.p === this.s.me); return; }
     if (e.p !== this.s.me) { const n = this.sim.w.players[e.p]?.name || '友だち'; if (e.k === 'built' && !LINE.has(e.b)) this.toast(`${n}さんが${BUILDS[e.b].name}を置きました`); if (e.k === 'made' && RECIPES[e.r].tool) this.toast(`${n}さんが${RECIPES[e.r].name}を作りました`); this.w.unstick(); return; }
     const pop = (x: number, y: number, icon: string, text: string) => { const same = this.fx.filter(f => f.t > .75 && Math.abs(f.x - x) < 1).length; this.fx.push({ t: 1.2 + same * .15, x, y: y - same * .55, icon, text }); };
     if (e.k === 'got') pop(this.w.x, this.w.y - .9, e.item, `+${e.n}`);
@@ -141,22 +149,26 @@ class App {
     if (g.id === 'shaft') return this.sim.have(this.me, 'plank') < 3 ? (this.lack({ plank: 3 }) ? this.source('log') : null) : this.spotOf(mach('crusher'));
     if (g.id === 'belt') return this.sim.have(this.me, 'plank') < 4 ? (this.lack({ plank: 4 }) ? this.source('log') : null) : this.spotOf(mach('crusher'));
     if (g.id === 'big' && mach('bigwheel')) return this.spotOf(mach('bigwheel'));
+    const t = this.upTarget(g.id); if (t) { const u = s.upgrade(t)!, l = this.lack(u.cost); return l && l !== 'stone' ? this.source(l) : this.spotOf(t); }
     const cost = g.make ? RECIPES[g.make].cost : g.build ? BUILDS[g.build].cost : null; if (cost) { const l = this.lack(cost); return l ? this.source(l) : null; }
     if (g.id === 'brick') return this.source('brick');
     if (g.mark && 'obj' in g.mark) { const o = g.mark.obj; return this.near(j => s.objAt(j) === o); }
     return null;
   }
 
+  // 強化の目標で、最初にすすめる装置
+  upTarget(goal: string) { return goal !== 'up' && goal !== 'upstore' ? undefined : this.sim.w.m.find(m => m.b === (goal === 'up' ? 'crusher' : 'store') && (m.lv || 1) === 1); }
+
   // ---- 部品 ----
   icon(id: string, cls = '') { const sp = this.art.icons[id]; if (!this.urls[id]) this.urls[id] = sp.c.toDataURL(); return h('img', { class: 'ic ' + cls, src: this.urls[id], alt: '', draggable: 'false' }); }
   pic(b: string) { const n = b === 'bridge' ? 'bridge' : b === 'shaft' ? 'shaft10_0' : this.art.s[b] ? b : b + '0', key = 's:' + n; if (!this.urls[key]) this.urls[key] = this.art.s[n].c.toDataURL(); return h('img', { class: 'ic pic', src: this.urls[key], alt: '', draggable: 'false' }); }
-  chips(cost: Cost, mult = 1, got?: (i: Item) => number, short = false) { return h('div', { class: 'chips' }, ...costList(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return h('span', { class: 'chip ' + (ok ? 'ok' : 'ng'), 'aria-label': `${ITEMS[i].name} ${v}/${n * mult}` }, this.icon(i), `${short ? '' : ITEMS[i].name + ' '}${Math.min(v, 999)}/${n * mult}`); })); }
+  chips(cost: Cost, mult = 1, got?: (i: Item) => number, short = false) { return h('div', { class: 'chips' }, ...costList(cost).map(([i, n]) => { const v = got ? got(i) : this.sim.have(this.me, i), ok = v >= n * mult; return h('span', { class: 'chip ' + (ok ? 'ok' : 'ng'), 'aria-label': `${ITEMS[i].name} ${v}/${n * mult}` }, this.icon(i), `${short ? '' : ITEMS[i].name + ' '}${v > 99999 ? '99999+' : v}/${n * mult}`); })); }
   toast(t: string, gold = false) { const e = h('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
   cover(...kids: (Node | null)[]) { const c = h('div', { class: 'cover' }, h('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
   layout() {
-    this.ui.append(h('section', { id: 'goal', hidden: true, onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', hidden: true, 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), h('div', { id: 'toasts' }), h('div', { id: 'wait', hidden: true }),
+    this.ui.append(h('section', { id: 'goal', hidden: true, onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', hidden: true, 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), h('button', { id: 'talk', hidden: true, 'aria-label': 'チャット', onclick: () => this.openChat() }), h('div', { id: 'toasts' }), h('div', { id: 'wait', hidden: true }),
       h('footer', { id: 'foot', hidden: true }, h('div', { id: 'bag', 'aria-label': '持ち物' }), h('nav', { id: 'bar' }, h('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), h('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), h('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))),
-      h('div', { id: 'build', hidden: true }), h('section', { id: 'sheet', hidden: true }));
+      h('div', { id: 'build', hidden: true }), h('section', { id: 'sheet', hidden: true }), h('section', { id: 'chat', hidden: true, 'aria-label': 'チャット' }));
   }
 
   // ---- 上の帯と持ち物 ----
@@ -165,8 +177,8 @@ class App {
     const bag = costList(me.bag), sig = JSON.stringify([bag, cap]);
     if (sig !== this.bagSig) { this.bagSig = sig; $('bag').replaceChildren(...bag.map(([i, n]) => h('span', { class: 'chip' + (n >= cap ? ' full' : ''), 'aria-label': `${ITEMS[i].name} ${n}` }, this.icon(i), n >= cap ? `${n} 満` : String(n)))); }
     if (sim.w.goal !== this.goalShown) { this.goalShown = sim.w.goal; this.hintOpen = true; el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); }
-    if (!g) { const s2 = 'end'; if (this.goalSig !== s2) { this.goalSig = s2; el.replaceChildren(h('div', { class: 'why' }, '試作はここまでです。'), h('div', { class: 'todo' }, '自由に工場を広げられます')); } return; }
-    const n = Math.min(g.count.n, sim.w.stats[g.count.s] || 0), site = g.id === 'big' ? sim.w.m.find(m => m.b === 'bigwheel') : undefined, cost = g.make && !me.tools[g.make as Tool] ? RECIPES[g.make].cost : g.build ? BUILDS[g.build].cost : null, act = this.goalAct(g, cost, site);
+    if (!g) { const s2 = 'end'; if (this.goalSig !== s2) { this.goalSig = s2; el.replaceChildren(h('div', { class: 'why' }, '今の試作の目標は、全部達成しました。'), h('div', { class: 'todo' }, '自由に工場を広げられます')); } return; }
+    const n = Math.min(g.count.n, sim.w.stats[g.count.s] || 0), site = g.id === 'big' ? sim.w.m.find(m => m.b === 'bigwheel') : undefined, ut = this.upTarget(g.id), cost = ut ? sim.upgrade(ut)!.cost : g.make && !me.tools[g.make as Tool] ? RECIPES[g.make].cost : g.build ? BUILDS[g.build].cost : null, act = ut ? ['見に行く', () => { this.w.open(ut.id); }] as [string, () => void] : this.goalAct(g, cost, site);
     const gs = JSON.stringify([g.id, n, cost && costList(cost).map(([i]) => sim.have(me, i)), site?.in, act && act[0], this.hintOpen]); if (gs === this.goalSig || this.touching) return; this.goalSig = gs;
     el.replaceChildren(h('div', { class: 'why' }, g.problem), h('div', { class: 'todo' }, g.todo), ...(this.hintOpen ? [h('div', { class: 'hint' }, g.hint)] : []),
       h('div', { class: 'row' }, site ? this.chips(BUILDS.bigwheel.needs!, 1, i => site.in![i] || 0, true) : cost ? this.chips(cost, 1, undefined, true) : g.count.n > 1 ? h('span', { class: 'n' }, `${n} / ${g.count.n}`) : h('span', {}), act ? h('button', { class: 'go', onclick: (e: Event) => { e.stopPropagation(); act[1](); } }, act[0]) : null));
@@ -184,16 +196,16 @@ class App {
   }
 
   // ---- 下の一覧 ----
-  openSheet(kind: string, id?: number) { this.sheet = { kind, id, sig: '' }; this.w.stop(); $('sheet').hidden = false; $('sheet').replaceChildren(); this.refresh(true); }
+  openSheet(kind: string, id?: number) { this.closeChat(); this.sheet = { kind, id, sig: '' }; this.w.stop(); $('sheet').hidden = false; $('sheet').replaceChildren(); this.refresh(true); }
   closeSheet() { this.sheet = null; $('sheet').hidden = true; }
   refresh(force = false) {
     const sh = this.sheet; if (!sh || (this.touching && !force)) return; const sim = this.sim, me = this.me, m = sh.id ? sim.byId.get(sh.id) : undefined; if (sh.id && !m) { this.closeSheet(); return; }
-    const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? [prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party!.net.alive(k)])]] : 0]);
+    const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, m.lv, sim.net.get(m.id), sim.busy(m), m.b === 'belt' ? sim.rev : 0], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? [prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party!.net.alive(k)])]] : 0]);
     if (sig === sh.sig) { this.tickSheet(m); return; } const same = !!sh.sig; sh.sig = sig; const el = $('sheet');
     const [title, body] = sh.kind === 'craft' ? this.craftSheet() : sh.kind === 'build' ? this.buildSheet() : sh.kind === 'tech' ? this.techSheet() : sh.kind === 'menu' ? this.menuSheet() : this.machineSheet(m!);
     const next = h('div', { class: 'body' }, ...body), old = el.querySelector('.body'); if (same && old && sh.kind !== 'menu') morph(old, next); else el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, title), h('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), next); this.tickSheet(m);
   }
-  tickSheet(m?: Machine) { const g = document.querySelector<HTMLElement>('#sheet .gauge.live i'); if (g && m) { const d = BUILDS[m.b]; g.style.width = `${Math.round((100 * m.p!) / (d.time! * (d.kind === 'maker' ? 100 : 1)))}%`; } }
+  tickSheet(m?: Machine) { const g = document.querySelector<HTMLElement>('#sheet .gauge.live i'); if (g && m) { const d = defOf(m); g.style.width = `${Math.round((100 * m.p!) / (d.time! * (d.kind === 'maker' ? 100 : 1)))}%`; } }
   craftSheet(): [string, Node[]] {
     const sim = this.sim, me = this.me, list = Object.entries(RECIPES).filter(([k, r]) => sim.unlocked(k) && !(r.tool && me.tools[r.tool])), tools = (Object.keys(me.tools) as Tool[]);
     return ['作る', [...list.reverse().map(([k, r]) => { const can = sim.can(me, r.cost), go = (n: number) => () => this.s.send({ k: 'craft', r: k, n }); return h('div', { class: 'item', 'data-k': k }, this.icon(r.item || r.tool!, 'big'), h('div', {}, h('div', { class: 't' }, r.name + (r.item ? `　${sim.have(me, r.item)}` : '')), h('div', { class: 's' }, r.note), this.chips(r.cost)), h('div', { class: 'acts' }, h('button', { class: 'go', disabled: !can, onclick: go(1) }, '作る'), r.item ? h('button', { disabled: !can, onclick: go(10) }, 'まとめて') : null)); }),
@@ -208,47 +220,85 @@ class App {
     const g = this.sim.w.goal; return ['技術', [h('p', { class: 'dim msg' }, '困りごとを解くと、次の技術が見つかります。'), h('ul', { class: 'chain' }, ...GOALS.slice(0, g + 1).map((q, i) => h('li', { class: i < g ? 'done' : 'now' }, h('div', { class: 'q' }, q.problem), h('div', { class: 'a' }, i < g ? q.got : q.todo))), ...(g < GOALS.length - 1 ? [h('li', {}, h('div', { class: 'q' }, `この先に、あと${GOALS.length - 1 - g}個の困りごと`))] : [])),
       h('p', { class: 'dim' }, `これからの時代: ${ERAS.map((e, i) => `${i + 1} ${e}`).join('、')}。この試作では、1、2と5の水車までを遊べます。`)]];
   }
+  // 強化する所。ベルトは、つながっている分をまとめて強化する
+  upBlock(m: Machine): Node[] {
+    const sim = this.sim, all = BUILDS[m.b].up; if (!all || !sim.unlocked('upgrade') || (BUILDS[m.b].kind === 'site' && !m.done)) return []; const u = sim.upgrade(m); if (!u) return [h('p', { class: 'dim', 'data-k': 'max' }, '最高のレベルまで強化しました。')];
+    const can = sim.can(this.me, u.cost); return [h('div', { class: 'upg', 'data-k': 'up' + u.lv }, h('div', { class: 't' }, `レベル${u.lv}に強化　${u.note}`), m.b === 'belt' ? h('div', { class: 's' }, `つながっているベルト${u.all.length}マスを、まとめて強化します`) : null, this.chips(u.cost), h('button', { class: 'go', disabled: !can, onclick: () => this.s.send({ k: 'up', id: m.id, lv: u.lv }) }, can ? '強化する' : '材料が足りません'))];
+  }
   machineSheet(m: Machine): [string, Node[]] {
-    const sim = this.sim, me = this.me, d = BUILDS[m.b], put = (item: Item, n: number) => () => this.s.send({ k: 'put', id: m.id, item, n }), take = (item: Item, n: number) => () => this.s.send({ k: 'take', id: m.id, item, n });
-    const away = h('div', { class: 'btns' }, h('button', { class: 'quiet', onclick: () => { this.s.send({ k: 'remove', ids: [m.id] }); this.closeSheet(); } }, '片付ける（材料は全部戻る）')), row = (i: Item, label: string, v: string) => h('div', { class: 'line' }, this.icon(i), label, h('b', {}, v));
+    const sim = this.sim, me = this.me, d = defOf(m), lv = m.lv || 1, name = d.name + (lv > 1 ? `　レベル${lv}` : ''), put = (item: Item, n: number) => () => this.s.send({ k: 'put', id: m.id, item, n }), take = (item: Item, n: number) => () => this.s.send({ k: 'take', id: m.id, item, n });
+    const up = this.upBlock(m), row = (i: Item, label: string, v: string) => h('div', { class: 'line' }, this.icon(i), label, h('b', {}, v));
     const net = sim.netInfo.get(m.id), rate = sim.net.get(m.id) || 0;
     if (d.kind === 'burner') {
       const clay = m.in!.clay || 0, out = m.out!.brick || 0, hc = sim.have(me, 'clay'), room = sim.room(m, 'clay'), busy = sim.busy(m), st = busy ? '焼いています' : out >= d.capOut! ? '焼けたレンガを取り出してください' : clay && !m.fuel ? '燃料がなくて止まっています' : !clay ? '粘土を入れてください' : '';
       const fuels = (Object.keys(FUEL) as Item[]).filter(i => sim.have(me, i) > 0);
-      return [d.name, [h('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel ? 'badt' : '') }, st), h('div', { class: 'gauge live' }, h('i', {})), row('clay', '粘土', `${clay} / ${d.capIn}`), row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel! + (m.p! > 0 ? 1 : 0)}個ぶん`), row('brick', '焼けたレンガ', String(out)),
-        h('div', { class: 'btns' }, out ? h('button', { class: 'go', 'data-k': 'take', onclick: take('brick', 99) }, 'レンガを取り出す') : null, h('button', { class: out ? '' : 'go', 'data-k': 'clay', disabled: !hc || room <= 0, onclick: put('clay', 99) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => h('button', { 'data-k': i, disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5) }, `${ITEMS[i].name}をくべる`)), fuels.length ? null : h('button', { 'data-k': 'none', disabled: true }, '燃料の枝か丸太がありません')), away]];
+      return [name, [h('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel ? 'badt' : '') }, st), h('div', { class: 'gauge live' }, h('i', {})), row('clay', '粘土', `${num(clay)} / ${num(d.capIn!)}`), row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel! + (m.p! > 0 ? 1 : 0)}個ぶん`), row('brick', '焼けたレンガ', String(out)),
+        h('div', { class: 'btns' }, out ? h('button', { class: 'go', 'data-k': 'take', onclick: take('brick', 9999) }, 'レンガを取り出す') : null, h('button', { class: out ? '' : 'go', 'data-k': 'clay', disabled: !hc || room <= 0, onclick: put('clay', 9999) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => h('button', { 'data-k': i, disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5 * [1, 4, 20][lv - 1]) }, `${ITEMS[i].name}をくべる`)), fuels.length ? null : h('button', { 'data-k': 'none', disabled: true }, '燃料の枝か丸太がありません')), ...up]];
     }
     if (d.kind === 'store') {
-      const n = total(m.in), items = costList(m.in!), mine = costList(me.bag);
-      return [d.name, [h('div', { class: 'line' }, '入っている数', h('b', {}, `${n} / ${d.cap}`)), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * n) / d.cap!}%` })), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 10) }, this.icon(i, 'big'), `${ITEMS[i].name} ${k}`))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
-        h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !mine.length || n >= d.cap!, onclick: () => { for (const [i, k] of costList(this.me.bag)) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), away].filter(Boolean)];
+      const items = costList(m.in!), mine = costList(me.bag), fits = mine.some(([i]) => sim.room(m, i) > 0);
+      return [name, [h('div', { class: 'line' }, 'しまえる数', h('b', {}, `1種類につき ${num(d.cap!)}個`)), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 10) }, this.icon(i, 'big'), h('span', {}, ITEMS[i].name), h('b', { class: k >= d.cap! ? 'fullt' : '' }, num(k)), h('div', { class: 'gauge' }, h('i', { style: `width:${Math.min(100, (100 * k) / d.cap!)}%` }))))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
+        h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !fits, onclick: () => { for (const [i, k] of costList(this.me.bag)) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), ...up].filter(Boolean)];
     }
     if (d.kind === 'site' && !m.done) {
       const needs = costList(d.needs!).filter(([i, n]) => (m.in![i] || 0) < n), ready = needs.filter(([i]) => sim.have(me, i) > 0);
-      return [d.name, [h('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...costList(d.needs!).map(([i, n]) => { const v = m.in![i] || 0; return h('div', {}, row(i, ITEMS[i].name, `${v} / ${n}`), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * v) / n}%` }))); }), h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of costList(d.needs!)) if (this.sim.have(this.me, i) > 0 && this.sim.room(this.sim.byId.get(m.id) || m, i) > 0) this.s.send({ k: 'put', id: m.id, item: i, n }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), away]];
+      return [name, [h('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...costList(d.needs!).map(([i, n]) => { const v = m.in![i] || 0; return h('div', {}, row(i, ITEMS[i].name, `${v} / ${n}`), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * v) / n}%` }))); }), h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of costList(d.needs!)) if (this.sim.have(this.me, i) > 0 && this.sim.room(this.sim.byId.get(m.id) || m, i) > 0) this.s.send({ k: 'put', id: m.id, item: i, n }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), ...up]];
     }
     if (d.kind === 'maker') {
       const out = m.out![d.item!] || 0, full = out >= d.capOut!, st = !rate ? '水車の力が届いていません。木の軸でつなぎます' : full ? 'いっぱいで止まっています。ベルトで倉庫へ運びます' : rate < 100 ? `力が足りず、${rate}%の速さで動いています` : '動いています';
-      return [d.name, [h('p', { class: 'msg ' + (rate && !full ? 'good' : 'badt') }, st), h('div', { class: 'gauge live' }, h('i', {})), row(d.item!, `できた${ITEMS[d.item!].name}`, `${out} / ${d.capOut}`), net && net.have ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !out, onclick: take(d.item!, 99) }, '取り出す')), away].filter(Boolean)];
+      return [name, [h('p', { class: 'msg ' + (rate && !full ? 'good' : 'badt') }, st), h('div', { class: 'gauge live' }, h('i', {})), row(d.item!, `できた${ITEMS[d.item!].name}`, `${out} / ${d.capOut}`), row(d.item!, '1分に作る数', `${Math.round((600 / d.time!) * rate / 100)}個`), net && net.have ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !out, onclick: take(d.item!, 9999) }, '取り出す')), ...up].filter(Boolean)];
     }
-    return [d.name, [h('p', { class: 'msg' }, d.note), net ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, net && net.use > net.have && net.have ? h('p', { class: 'badt msg' }, '機械が多くて力が足りません。水車を増やしてつなぎます。') : null!, away].filter(Boolean)];
+    return [name, [h('p', { class: 'msg' }, lv > 1 ? `${d.up![lv - 2].note}${d.power ? 'を出しています' : 'になっています'}。` : `${d.note}。`), net ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, net && net.use > net.have && net.have ? h('p', { class: 'badt msg' }, '機械が多くて力が足りません。水車を強化するか、増やしてつなぎます。') : null!, ...up].filter(Boolean)];
   }
   menuSheet(): [string, Node[]] {
     const slots = h('div', {}); this.store.list(this.s.id).then(l => slots.append(...(l.length ? l.map(i => h('div', { class: 'item' }, h('span', {}), h('div', {}, h('div', { class: 't' }, new Date(i.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('div', { class: 's' }, `遊んだ時間 ${time(i.play * 100)}`)), h('div', { class: 'acts' }, h('button', { onclick: () => this.confirm('このセーブに戻しますか？', this.s.shared ? '全員の世界が戻ります。今の世界は、控えとして残ります。' : '今の世界は、控えとして残ります。', '戻す', async () => { const f = await this.store.load(this.s.id, i.slot); if (!f) return this.toast('このセーブは読めませんでした'); this.closeSheet(); const q = this.party; if (q && q.role !== 'host') return this.toast('今は友だちのスマホが世界を進めているので、戻せません'); this.s.backup(); const now = this.sim.w.play; if (q) { this.s.sim = new Sim(f.world); this.sim.w.play = now; q.restart(); this.goalSig = this.bagSig = ''; this.w.unstick(); } else { this.begin(f.id, f.world, this.s.epoch + 1); this.sim.w.play = now; } this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [h('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
     const p = this.party, friends = p ? [...p.hi].filter(([k]) => p.net.peers.has(k)).map(([k, v]) => { const q = p.net.peers.get(k)!; return h('div', { class: 'line' }, `${v.name}さん`, h('b', { class: p.net.alive(k) ? 'good' : 'dim' }, p.net.alive(k) ? 'つながっています' : q.away ? '画面を離れています' : 'つなぎ直しています')); }) : [];
     const others = prefs.worlds().filter(w => w.id !== this.s.id);
-    return ['設定', [h('h2', {}, '友だちと遊ぶ'), ...friends, h('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? h('button', { onclick: () => { const name = h('input', { id: 'name', maxlength: '8' }); name.value = prefs.name; const c = this.cover(h('h2', {}, '名前を変える'), name, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${prefs.name}`) : null), h('h2', {}, 'セーブ'), h('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), h('div', { class: 'btns' }, h('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), h('button', { onclick: () => { this.v.k = this.zoom0(); prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), h('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), h('h2', {}, '前のセーブ'), slots,
+    return ['設定', [h('h2', {}, '友だちと遊ぶ'), ...friends, h('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。右上の「話す」で、文字を送り合えます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? h('button', { onclick: () => { const name = h('input', { id: 'name', maxlength: '8' }); name.value = prefs.name; const c = this.cover(h('h2', {}, '名前を変える'), name, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${prefs.name}`) : null), h('h2', {}, 'セーブ'), h('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), h('div', { class: 'btns' }, h('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), h('button', { onclick: () => { this.v.k = this.zoom0(); prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), h('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), h('h2', {}, '前のセーブ'), slots,
       ...(others.length ? [h('h2', {}, 'ほかの世界'), ...others.map(w => h('div', { class: 'item' }, h('span', {}), h('div', {}, h('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), h('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), h('div', { class: 'acts' }, h('button', { onclick: () => { this.s.save(); prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-      h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin(rid(16), newWorld(7), 1); prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), h('p', { class: 'dim' }, `${APP_NAME} 試作 版 __VERSION__`)]];
+      h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin(rid(16), newWorld(7), 1); prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), h('p', { class: 'dim' }, `${APP_NAME} 試作 版 __VERSION__`), h('div', { class: 'btns' }, h('button', { class: 'quiet', onclick: () => this.reopen() }, '開き直す（新しい版にする）'))]];
   }
   confirm(title: string, text: string, yes: string, f: () => void) { const c = this.cover(h('h2', {}, title), h('p', {}, text), h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), h('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
-  showAway() { const a = this.s.awayInfo; if (!a) return; this.s.awayInfo = null; this.goalSig = ''; const c = this.cover(h('h2', {}, '留守の間にできた物'), h('p', {}, `${time(a.ms)}ぶん、機械が働きました。${a.capped ? '（進むのは8時間までです）' : ''}`), h('div', { class: 'chips' }, ...a.gain.map(([i, n]) => h('span', { class: 'chip ok' }, this.icon(i), `${ITEMS[i].name} +${n}`))), a.full ? h('p', { class: 'dim' }, '途中で倉庫がいっぱいになりました。倉庫を増やすと、もっとたまります。') : null, a.noFuel ? h('p', { class: 'dim' }, 'かまどは燃料が切れて止まっています。') : null, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続ける'))); }
-  finish() { const st = this.sim.w.stats, c = this.cover(h('h2', {}, '大水車が回り始めました！'), h('p', {}, '何も持っていなかった所から、川の力で動く工場ができました。試作はここまでです。'), h('div', { class: 'chips' }, h('span', { class: 'chip' }, `遊んだ時間 ${time(this.sim.w.play * 100)}`), h('span', { class: 'chip' }, this.icon('stone'), `機械が割った石 ${st['auto.stone'] || 0}`)), h('p', { class: 'dim' }, 'このまま工場を広げて遊べます。大水車には、機械を10台つなげます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続けて遊ぶ'))); }
-  openMachine(id: number) { const m = this.sim.byId.get(id); if (!m) return; if (m.b === 'belt' || m.b === 'shaft' || m.b === 'bridge') return; this.openSheet('machine', id); }
+  showAway() { const a = this.s.awayInfo; if (!a) return; this.s.awayInfo = null; this.goalSig = ''; const c = this.cover(h('h2', {}, '留守の間にできた物'), h('p', {}, `${time(a.ms)}ぶん、機械が働きました。${a.capped ? '（進むのは8時間までです）' : ''}`), h('div', { class: 'chips' }, ...a.gain.map(([i, n]) => h('span', { class: 'chip ok' }, this.icon(i), `${ITEMS[i].name} +${num(n)}`))), a.full ? h('p', { class: 'dim' }, '途中で倉庫がいっぱいになった物があります。倉庫を触って強化すると、もっとたまります。') : null, a.noFuel ? h('p', { class: 'dim' }, 'かまどは燃料が切れて止まっています。') : null, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続ける'))); }
+  finish(big: boolean) {
+    const st = this.sim.w.stats, c = this.cover(h('h2', {}, big ? '大水車が回り始めました！' : '大きな工場になりました！'), h('p', {}, big ? '何も持っていなかった所から、川の力で動く工場ができました。次は、装置を触って強化できます。' : '今の試作の目標は、これで全部です。'), h('div', { class: 'chips' }, h('span', { class: 'chip' }, `遊んだ時間 ${time(this.sim.w.play * 100)}`), h('span', { class: 'chip' }, this.icon('stone'), `機械が割った石 ${num(st['auto.stone'] || 0)}`)), h('p', { class: 'dim' }, big ? '大水車には、機械を10台つなげます。' : 'このまま工場を広げて遊べます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続けて遊ぶ')));
+  }
+  openMachine(id: number) { const m = this.sim.byId.get(id); if (!m) return; if (m.b === 'shaft' || m.b === 'bridge') return; this.openSheet('machine', id); }
+
+  // ---- 文字で話す ----
+  chatOn = false; unread = 0; typing = false; camY = 0; fullH = 0; fullW = 0; says = new Map<string, { s: string; until: number }>();
+  saying(pid: string) { const q = this.says.get(pid); if (!q) return undefined; if (q.until < this.now) { this.says.delete(pid); return undefined; } return q.s; }
+  bubble(l: Line) { this.says.set(l.by, { s: short(l.s, 14), until: this.now + 6 }); }
+  heard(l: Line, old: boolean) {
+    if (!old) this.bubble(l); if (this.chatOn) { if (old) this.fillChat(); else this.addLine(l); return; } if (l.by !== this.s.me) this.unread++; this.netHud(); if (old || !this.started) return;
+    // 同じ人の知らせは1つだけ出す。続けて来ても画面をふさがない
+    const box = $('toasts'), key = 'talk-' + l.by; for (const c of [...box.children]) if (c.getAttribute('data-k') === key) c.remove(); const e = h('div', { class: 'toast talk', 'data-k': key, onclick: () => this.openChat() }, h('b', {}, l.name), short(l.s, 48)); box.append(e); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => e.remove(), 6000);
+  }
+  openChat() {
+    if (!this.party || this.chatOn) return; this.closeSheet(); this.w.stop(); this.stick = null; this.chatOn = true; this.unread = 0; for (const c of [...$('toasts').children]) if (c.getAttribute('data-k')) c.remove();
+    const el = $('chat'), box = h('input', { id: 'words', maxlength: String(MAX_TEXT), autocomplete: 'off', enterkeyhint: 'send', placeholder: '友だちに送る言葉', 'aria-label': '友だちに送る言葉' }), keep = (e: Event) => e.preventDefault();
+    const send = () => { const p = this.party; if (!p || !box.value.trim()) return; const l = p.say(box.value); if (l === 'empty') { box.value = ''; return; } if (l === 'fast') { this.toast('少し待ってから送ってください'); return; } box.value = ''; this.bubble(l); this.addLine(l); box.focus(); };
+    // 変換を決めるためのEnterでは送らない
+    box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } }); for (const n of ['focus', 'blur']) box.addEventListener(n, () => setTimeout(() => { if (n === 'blur' && !this.focused()) scrollTo(0, 0); this.fit(); }, 60));
+    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'チャット'), h('button', { class: 'quiet', onclick: () => this.closeChat() }, '閉じる')), h('div', { class: 'log' }), h('div', { class: 'say' }, box, h('button', { class: 'go', onmousedown: keep, onclick: send }, '送る')));
+    el.hidden = false; this.fillChat(); this.netSig = ''; this.netHud(); this.fit();
+  }
+  closeChat() { if (!this.chatOn) return; this.chatOn = false; const w = $('words') as HTMLInputElement | null; w?.blur(); $('chat').hidden = true; $('chat').replaceChildren(); this.fit(); this.netSig = ''; this.netHud(); }
+  focused() { return !!document.activeElement && document.activeElement.id === 'words'; }
+  line(l: Line) { const t = new Date(l.at); return h('div', { class: 'say1' + (l.by === this.s.me ? ' mine' : ''), 'data-k': l.id }, h('div', { class: 'who' }, `${l.by === this.s.me ? '' : l.name + '　'}${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`), h('div', { class: 'what' }, l.s)); }
+  fillChat() { const el = document.querySelector<HTMLElement>('#chat .log'), p = this.party; if (!el || !p) return; el.replaceChildren(h('p', { class: 'dim' }, p.count > 1 ? '全員が画面を閉じると、書いた言葉は消えます。' : '今は1人です。ここに書いておくと、あなたが遊んでいる間に来た友だちに届きます。'), ...p.chat.lines.map(l => this.line(l))); el.scrollTop = el.scrollHeight; }
+  addLine(l: Line) { const el = document.querySelector<HTMLElement>('#chat .log'); if (!el) return; const low = el.scrollHeight - el.scrollTop - el.clientHeight < 60 || l.by === this.s.me; el.append(this.line(l)); while (el.children.length > 61) el.children[1].remove(); if (low) el.scrollTop = el.scrollHeight; }
+  // キーボードで隠れない所に、入力欄と自分の人を置く
+  fit() {
+    const vv = window.visualViewport, box = this.ui.getBoundingClientRect(), H0 = box.height || innerHeight, see = vv ? vv.height : innerHeight, top = vv ? vv.offsetTop : 0; if (innerWidth !== this.fullW) { this.fullW = innerWidth; this.fullH = 0; } this.fullH = Math.max(this.fullH, H0, see);
+    const kb = this.chatOn && this.focused() && see < this.fullH - 120, el = $('chat'); this.typing = kb; document.body.classList[kb ? 'add' : 'remove']('typing'); if (!this.chatOn) { this.camY = 0; return; }
+    el.style.bottom = `${Math.max(0, Math.round(H0 - top - see))}px`; el.style.maxHeight = `${Math.round(see * (kb ? .5 : .55))}px`; const low = document.querySelector<HTMLElement>('#chat .log'); if (low) low.scrollTop = low.scrollHeight;
+    const y0 = kb ? top : Math.max(top, this.topY - 24), y1 = top + see - el.getBoundingClientRect().height; this.camY = (innerHeight / 2 - (y0 + Math.max(y1, y0 + 40)) / 2) * this.v.dpr;
+  }
 
   // ---- 建てる ----
   beginTool(b: string) {
-    this.closeSheet(); this.w.stop(); this.stick = null; const line = LINE.has(b) || b === 'erase', g: Ghost = { b, x: -1, y: -1, ok: false }; if (line) { g.path = []; g.bad = new Set(); } if (b === 'erase') g.erase = new Set();
+    this.closeSheet(); this.closeChat(); this.w.stop(); this.stick = null; const line = LINE.has(b) || b === 'erase', g: Ghost = { b, x: -1, y: -1, ok: false }; if (line) { g.path = []; g.bad = new Set(); } if (b === 'erase') g.erase = new Set();
     this.tool = { b, ghost: g, undo: [] };
     if (!line) { const s = suggestSpot(this.sim, b, this.w.x, this.w.y); if (s) { this.setGhost(s[0], s[1]); this.v.cx = s[0] + BUILDS[b].w / 2; this.v.cy = s[1] + BUILDS[b].h / 2 + 1; this.tool.sug = true; } }
     else if (b !== 'erase') { const p = suggestLine(this.sim, b); if (p) { g.path = p; this.tool.sug = true; const mid = p[p.length >> 1]; this.v.cx = mid[0] + .5; this.v.cy = mid[1] + 1.5; } }
@@ -292,7 +342,7 @@ class App {
     const S = () => (16 * this.v.k) / this.v.dpr, clamp = () => { this.v.cx = Math.max(0, Math.min(W, this.v.cx)); this.v.cy = Math.max(0, Math.min(H, this.v.cy)); };
     addEventListener('pointerdown', () => { this.touching = true; }, true); for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { setTimeout(() => { this.touching = false; }, 60); }, true);
     c.addEventListener('pointerdown', e => {
-      e.preventDefault(); if (!this.started || this.s.paused) return; if (this.sheet) { this.closeSheet(); return; } try { c.setPointerCapture(e.pointerId); } catch { /* 離れたあと */ }
+      e.preventDefault(); if (!this.started || this.s.paused) return; if (this.chatOn) { this.closeChat(); return; } if (this.sheet) { this.closeSheet(); return; } try { c.setPointerCapture(e.pointerId); } catch { /* 離れたあと */ }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() }); const p = [...pts.values()];
       if (p.length === 2) { if (mode === 'trace' && this.tool) { this.tool.ghost.path = []; this.toolbar(); } mode = 'pinch'; this.stick = null; if (holding) this.w.stop(); holding = false; dist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); k0 = this.v.k; mid = [(p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2]; return; }
       if (p.length > 2) return; const [x, y] = this.tileAt(e.clientX, e.clientY);
@@ -313,7 +363,7 @@ class App {
       if (this.tool) { if (m === 'pan' && tap) { const d = BUILDS[this.tool.b], [x, y] = this.tileAt(e.clientX, e.clientY); this.setGhost(x - (d.w > 2 ? 1 : 0), y - (d.h > 2 ? 1 : 0)); this.toolbar(); } return; }
       if (m !== 'tap') return; if (holding) { holding = false; const a = this.w.act; if (a && a.t === 'gather') a.hold = false; return; }
       const [x, y] = this.tileAt(e.clientX, e.clientY), i = this.pick(e.clientX, e.clientY); if (i >= 0) { if (!this.w.gather(i, false)) this.toast('そこへは歩いて行けません'); return; }
-      const mm = this.sim.machineAt(x, y) || this.sim.machineAt(x, y + 1); if (mm && !BUILDS[mm.b].walk) { if (!this.w.open(mm.id)) this.toast('そこへは歩いて行けません'); return; } this.w.go(x, y);
+      const mm = this.sim.machineAt(x, y) || this.sim.machineAt(x, y + 1); if (mm && (!BUILDS[mm.b].walk || (mm.b === 'belt' && this.sim.machineAt(x, y) === mm && this.sim.unlocked('upgrade')))) { if (!this.w.open(mm.id)) this.toast('そこへは歩いて行けません'); return; } this.w.go(x, y);
     };
     c.addEventListener('pointerup', e => up(e, false)); c.addEventListener('pointercancel', e => up(e, true));
   }

@@ -1,10 +1,10 @@
 // 世界を描く。計算はしない
-import { BELT_T, BUILDS, Item, LINE, O, T } from '../core/data';
+import { BUILDS, defOf, Item, LINE, O, T } from '../core/data';
 import { at, H, hash, inMap, W } from '../core/map';
 import { DX, DY, Machine, Sim, total } from '../core/sim';
 import { Art, groundArt, Mk, Sprite } from './art';
 
-export interface Person { x: number; y: number; dir: string; step: number; moving: boolean; swing: number; look: number; name: string; me: boolean; dim?: boolean; tool?: string }
+export interface Person { x: number; y: number; dir: string; step: number; moving: boolean; swing: number; look: number; name: string; me: boolean; dim?: boolean; say?: string; tool?: string }
 export interface Ghost { b: string; x: number; y: number; ok: boolean; path?: [number, number, number][]; bad?: Set<number>; erase?: Set<number> }
 export interface Fx { t: number; x: number; y: number; icon?: string; text: string; color?: string }
 export interface View { cx: number; cy: number; k: number; w: number; h: number; dpr: number }
@@ -45,6 +45,7 @@ export class Renderer {
     for (const p of s.people) this.sorted.push({ y: p.y, f: () => this.person(p, X, Y, k) });
     this.sorted.sort((a, b) => a.y - b.y); for (const o of this.sorted) o.f();
     for (const f of over) f();
+    for (const p of s.people) if (p.say) this.bubble(p, X, Y, k);
     if (s.ghost) this.ghost(s, s.ghost, ox, oy, S, time);
     if (s.mark) this.mark(s.mark, X, Y, v, time, s.top);
     for (const f of s.fx) { const a = Math.min(1, f.t * 2.5), px = X(f.x), py = Y(f.y) - (1.2 - f.t) * 22 * k; g.globalAlpha = a; this.label(f.text, px + (f.icon ? 7 * k : 0), py, k, f.color || '#fff'); if (f.icon && art.icons[f.icon]) { g.font = `700 ${this.fs(v)}px ${this.font}`; const w = g.measureText(f.text).width; put(art.icons[f.icon], px + 6 * k - w / 2 - 13 * k, py - 9 * k); } g.globalAlpha = 1; }
@@ -61,23 +62,26 @@ export class Renderer {
     if (p.dir !== 'u') drawTool();
     if (!p.me) this.label(p.name, X(p.x), py - 2 * k, k, '#fff'); g.globalAlpha = 1;
   }
+  bubble(p: Person, X: (n: number) => number, Y: (n: number) => number, k: number) {
+    const g = this.g, py = Y(p.y) - 13 * k; g.font = `700 ${Math.round(5.4 * k)}px ${this.font}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; const w = g.measureText(p.say!).width / 2 + 4 * k, x = X(p.x), y = py - (p.me ? 13 : 20) * k; g.fillStyle = '#2b2433'; g.fillRect(x - w - k, y - k, 2 * w + 2 * k, 11 * k); g.fillRect(x - 2 * k, y + 10 * k, 4 * k, 2 * k); g.fillStyle = '#fff7df'; g.fillRect(x - w, y, 2 * w, 9 * k); g.fillRect(x - k, y + 9 * k, 2 * k, 2 * k); g.fillStyle = '#2b2433'; g.fillText(p.say!, x, y + 6.8 * k);
+  }
   machine(s: Scene, m: Machine, X: (n: number) => number, Y: (n: number) => number, S: number, put: (sp: Sprite, x: number, y: number) => void, bf: number, spin: number, over: (() => void)[]) {
-    const { g, art } = this, { sim } = s, k = S / 16, d = BUILDS[m.b], px = X(m.x), py = Y(m.y), pw = sim.net.get(m.id) || 0;
+    const { g, art } = this, { sim } = s, k = S / 16, d = defOf(m), lv = (m.lv || 1) > 1 ? '@' + m.lv : '', px = X(m.x), py = Y(m.y), pw = sim.net.get(m.id) || 0;
     if (d.kind === 'bridge') { put(art.s.bridge, px, py); return; }
     if (d.kind === 'belt') {
       const back = (m.d + 2) % 4, feeds = (dir: number) => { const n = sim.machineAt(m.x + DX[dir], m.y + DY[dir]); return !!n && n.b === 'belt' && (n.d + 2) % 4 === dir; };
       let bend = 0; if (!feeds(back)) { const l = (m.d + 3) % 4, r = (m.d + 1) % 4; if (feeds(l) !== feeds(r)) bend = feeds(l) ? 1 : 2; }
       g.save(); g.translate(px + S / 2, py + S / 2); g.rotate(((m.d - 1) * Math.PI) / 2); if (bend === 2) g.scale(1, -1);
-      g.drawImage(art.s[(bend ? 'bend' : 'belt') + bf].c, -S / 2, -S / 2, S, S); g.restore();
-      if (m.it) { const it = m.it as Item, t = Math.min(1, (Math.min(m.p!, BELT_T) + (m.p! < BELT_T ? s.alpha : 0)) / BELT_T); over.unshift(() => { const f = m.f!, a = t < .5 ? f : m.d, q = t < .5 ? .5 - t : t - .5; put(art.icons[it], X(m.x + .5 + DX[a] * q) - 6 * k, Y(m.y + .5 + DY[a] * q) - 7 * k); }); }
+      g.drawImage(art.s[(bend ? 'bend' : 'belt') + (lv ? Math.floor(s.time * 8 * m.lv!) % 4 : bf) + lv].c, -S / 2, -S / 2, S, S); g.restore();
+      if (m.it) { const it = m.it as Item, t = Math.min(1, (Math.min(m.p!, d.time!) + (m.p! < d.time! ? s.alpha : 0)) / d.time!); over.unshift(() => { const f = m.f!, a = t < .5 ? f : m.d, q = t < .5 ? .5 - t : t - .5; put(art.icons[it], X(m.x + .5 + DX[a] * q) - 6 * k, Y(m.y + .5 + DY[a] * q) - 7 * k); }); }
       return;
     }
     if (d.kind === 'shaft') { let mask = 0; for (let a = 0; a < 4; a++) { const n = sim.machineAt(m.x + DX[a], m.y + DY[a]); if (n && sim.isPower(n)) mask |= 1 << a; } put(art.s[`shaft${mask}_${pw && sim.netInfo.get(m.id)!.have ? spin & 1 : 0}`], px, py); return; }
     if (d.kind === 'source' || d.kind === 'site') {
       if (d.kind === 'site' && !m.done) { put(art.s.site, px, py); const need = Object.values(d.needs!).reduce((a, b) => a + b!, 0), v = total(m.in) / need; over.push(() => this.bar(px + 6 * k, py + 21 * k, 36 * k, v, k)); return; }
-      put(art.s[(d.kind === 'site' ? 'bigwheel' : 'wheel') + (spin % 4)], px, py); return;
+      put(art.s[(d.kind === 'site' ? 'bigwheel' : 'wheel') + (spin % 4) + lv], px, py); return;
     }
-    const sprite = d.kind === 'store' ? art.s.store : m.b === 'kiln' ? art.s.kiln : m.b === 'fire' ? art.s.fire : art.s[m.b + (pw && total(m.out) < d.capOut! ? Math.floor(s.time * (2 + pw / 20)) % 4 : 0)];
+    const sprite = d.kind === 'store' ? art.s['store' + lv] : m.b === 'kiln' ? art.s['kiln' + lv] : m.b === 'fire' ? art.s.fire : art.s[m.b + (pw && total(m.out) < d.capOut! ? Math.floor(s.time * (2 + pw / 20) * (1 + ((m.lv || 1) - 1) * .5)) % 4 : 0) + lv];
     const busy = sim.busy(m), top = py + d.h * S - (sprite.h - (m.b === 'fire' ? 0 : 2)) * k;
     this.sorted.push({ y: m.y + d.h - .1, f: () => {
       put(sprite, px, top);

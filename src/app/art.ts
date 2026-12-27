@@ -92,6 +92,10 @@ export function makeArt(mk: Mk): Art {
     const c = big ? 5 : 3; p(n / 2 - c, n / 2 - c, 2 * c, 2 * c, K); p(n / 2 - c + 1, n / 2 - c + 1, 2 * c - 2, 2 * c - 2, '#c4935a'); p(n / 2 - 1, n / 2 - 1, 2, 2, K);
   });
   for (let k = 0; k < 4; k++) { s['wheel' + k] = wheel(32, k, false); s['bigwheel' + k] = wheel(48, k, true); }
+  // 強化した見た目。レベル2は石、レベル3はレンガと金で飾る
+  const st = '#c9ccd2', sd = '#8d93a0', rd = '#c65f3f', rl = '#e58a63', gd = '#ffd75e';
+  const over = (n: string, f: (p: P, l3: boolean) => void) => { for (const l of [2, 3]) s[n + '@' + l] = draw(mk, s[n].w, s[n].h, (p, g) => { g.drawImage(s[n].c, 0, 0); f(p, l === 3); }); };
+  const flag = (p: P, x: number, y: number) => { p(x, y, 1, 10, K); p(x + 1, y, 7, 5, K); p(x + 1, y + 1, 6, 3, gd); };
   s.site = draw(mk, 48, 48, p => { for (const [x, y, w, h] of [[2, 2, 44, 4], [2, 42, 44, 4], [2, 2, 4, 44], [42, 2, 4, 44], [2, 22, 44, 4]]) { p(x, y, w, h, K); p(x + 1, y + 1, w - 2, h - 2, '#b5814a'); } for (const x of [2, 42]) for (const y of [2, 42]) box(p, x - 1, y - 1, 6, 6, '#e3bd84'); });
   const frame = (p: P) => { p(1, 30, 30, 4, 'rgba(30,30,30,.35)'); box(p, 1, 4, 30, 28, '#9c6b3f'); p(2, 5, 28, 2, '#c99657'); p(2, 27, 28, 4, '#6b4426'); p(2, 26, 28, 1, K); for (const x of [3, 27]) for (const y of [7, 22]) p(x, y, 2, 2, '#e3bd84'); };
   for (let k = 0; k < 4; k++) {
@@ -99,6 +103,13 @@ export function makeArt(mk: Mk): Art {
     s['crusher' + k] = draw(mk, 32, 34, p => { frame(p); box(p, 7, 14, 18, 11, '#5b5f6b'); p(8, 20, 16, 4, '#40434d'); for (const [x, y] of [[9, 20], [13, 21], [18, 20], [21, 22]]) p(x, y, 3, 2, '#a7acb6'); box(p, 9, dy, 6, 15, '#c4935a'); box(p, 17, 5 - dy, 6, 15, '#c4935a'); box(p, 8, 12 + dy, 8, 5, '#a7acb6'); box(p, 16, 17 - dy, 8, 5, '#a7acb6'); p(9, 13 + dy, 6, 1, '#d3d6dc'); p(17, 18 - dy, 6, 1, '#d3d6dc'); });
     s['digger' + k] = draw(mk, 32, 34, p => { frame(p); box(p, 6, 9, 20, 16, '#7d3f26'); p(7, 18, 18, 6, '#c06f48'); p(7, 18, 18, 1, '#dd9068'); box(p, 4, 14, 24, 4, '#c4935a'); for (let i = 0; i < 4; i++) { const x = 7 + ((i * 5 + k * 5 / 4) | 0) % 19; box(p, x, 11, 4, 10, '#d3d6dc'); p(x + 1, 18, 2, 2, '#8d93a0'); } });
   }
+  for (let k = 0; k < 4; k++) {
+    for (const n of ['crusher', 'digger']) over(n + k, (p, l3) => { for (const [x, y] of [[0, 3], [26, 3], [0, 27], [26, 27]]) { box(p, x, y, 6, 6, l3 ? rd : st); p(x + 1, y + 1, 4, 1, l3 ? rl : '#eef0f4'); p(x + 2, y + 3, 2, 1, l3 ? gd : sd); } p(6, 28, 20, 2, l3 ? rd : sd); p(6, 28, 20, 1, l3 ? gd : st); if (l3) p(6, 5, 20, 1, gd); });
+    over('wheel' + k, (p, l3) => { p(4, 2, 1, 28, l3 ? gd : st); p(27, 2, 1, 28, l3 ? gd : st); p(2, 2, 2, 28, l3 ? rd : sd); p(28, 2, 2, 28, l3 ? rd : sd); box(p, 11, 11, 10, 10, l3 ? rd : sd); box(p, 13, 13, 6, 6, l3 ? gd : st); });
+    over('bigwheel' + k, (p, l3) => { for (const x of [4, 41]) { p(x, 2, 3, 44, l3 ? rd : sd); p(x + 1, 2, 1, 44, l3 ? gd : st); } box(p, 16, 16, 16, 16, l3 ? rd : sd); box(p, 19, 19, 10, 10, l3 ? gd : st); p(23, 23, 2, 2, K); });
+  }
+  over('store', (p, l3) => { box(p, 1, 31, 8, 7, l3 ? rd : st); box(p, 23, 31, 8, 7, l3 ? rd : st); p(2, 34, 6, 1, l3 ? rl : sd); p(24, 34, 6, 1, l3 ? rl : sd); p(3, 17, 26, 2, l3 ? rd : sd); p(3, 17, 26, 1, l3 ? gd : st); if (l3) { for (let y = 4; y < 14; y += 3) { const x = Math.max(0, 14 - y) + 1; p(x, 2 + y, 32 - 2 * x, 1, rd); p(x, 1 + y, 32 - 2 * x, 1, rl); } flag(p, 16, 0); } });
+  over('kiln', (p, l3) => { p(3, 16, 26, 2, l3 ? gd : st); p(3, 18, 26, 1, l3 ? '#c79a2c' : sd); for (const x of [2, 24]) { box(p, x, 28, 6, 8, l3 ? rd : st); p(x + 1, 29, 4, 1, l3 ? gd : '#eef0f4'); } p(20, 0, 7, 3, K); p(21, 1, 5, 1, l3 ? gd : st); if (l3) { p(5, 2, 7, 9, K); p(6, 3, 5, 8, '#b0563a'); p(6, 3, 5, 1, gd); } });
   // 軸とベルトは、つながる向きごとに描く
   for (let mask = 0; mask < 16; mask++) for (let k = 0; k < 2; k++) s[`shaft${mask}_${k}`] = draw(mk, 16, 16, p => {
     const m = mask || 10, arm = (d: number) => { const [x, y, w, h] = [[6, 0, 4, 8], [8, 6, 8, 4], [6, 8, 4, 8], [0, 6, 8, 4]][d]; if (d % 2) { p(x, y, w, h, K); p(x, y + 1, w, 2, k ? '#c4935a' : '#a4753f'); p(x, y + 1, w, 1, k ? '#a4753f' : '#e3bd84'); } else { p(x, y, w, h, K); p(x + 1, y, 2, h, k ? '#c4935a' : '#a4753f'); p(x + 1, y, 1, h, k ? '#a4753f' : '#e3bd84'); } };
@@ -106,9 +117,9 @@ export function makeArt(mk: Mk): Art {
     if (straight) { box(p, 5, 5, 6, 6, '#8a5f36'); p(k ? 6 : 9, 6, 1, 4, '#e3bd84'); } else { box(p, 3, 3, 10, 10, '#c4935a'); for (const [x, y] of k ? [[7, 2], [7, 12], [2, 7], [12, 7]] : [[3, 3], [11, 3], [3, 11], [11, 11]]) p(x, y, 2, 2, K); p(7, 7, 2, 2, K); }
   });
   // 右向きのベルト。回して使う。曲がり角は手前(左)ではなく上か下から来る形
-  for (let k = 0; k < 4; k++) {
-    s['belt' + k] = draw(mk, 16, 16, p => { p(0, 1, 16, 14, K); p(0, 2, 16, 12, '#6f5238'); p(0, 2, 16, 1, '#c99657'); p(0, 13, 16, 1, '#a4753f'); for (let i = -1; i < 3; i++) { const x = i * 8 + k * 2; for (let j = 0; j < 4; j++) for (const [yy] of [[4 + j], [11 - j]]) { const xx = x + j; if (xx >= 0 && xx < 16) p(xx, yy, 2 - (xx === 15 ? 1 : 0), 1, '#ab8760'); } } });
-    s['bend' + k] = draw(mk, 16, 16, (p, g) => { p(1, 1, 15, 14, K); p(1, 0, 14, 2, K); p(2, 2, 14, 12, '#6f5238'); p(2, 0, 12, 3, '#6f5238'); p(2, 0, 1, 14, '#c99657'); p(2, 13, 14, 1, '#a4753f'); p(13, 0, 1, 2, '#a4753f'); p(14, 2, 2, 1, '#c99657'); const q = [[7, 1], [7, 5], [8, 8], [11, 8]]; const [x, y] = q[k]; p(x, y, 3, 2, '#ab8760'); void g; });
+  for (const [lv, hi, lo] of [['', '#c99657', '#a4753f'], ['@2', st, sd], ['@3', gd, rd]]) for (let k = 0; k < 4; k++) {
+    s['belt' + k + lv] = draw(mk, 16, 16, p => { p(0, 1, 16, 14, K); p(0, 2, 16, 12, '#6f5238'); p(0, 2, 16, 1, hi); p(0, 13, 16, 1, lo); for (let i = -1; i < 3; i++) { const x = i * 8 + k * 2; for (let j = 0; j < 4; j++) for (const [yy] of [[4 + j], [11 - j]]) { const xx = x + j; if (xx >= 0 && xx < 16) p(xx, yy, 2 - (xx === 15 ? 1 : 0), 1, '#ab8760'); } } });
+    s['bend' + k + lv] = draw(mk, 16, 16, (p, g) => { p(1, 1, 15, 14, K); p(1, 0, 14, 2, K); p(2, 2, 14, 12, '#6f5238'); p(2, 0, 12, 3, '#6f5238'); p(2, 0, 1, 14, hi); p(2, 13, 14, 1, lo); p(13, 0, 1, 2, lo); p(14, 2, 2, 1, hi); const q = [[7, 1], [7, 5], [8, 8], [11, 8]]; const [x, y] = q[k]; p(x, y, 3, 2, '#ab8760'); void g; });
   }
   s.bridge = draw(mk, 16, 16, p => { p(0, 0, 16, 16, '#6b4426'); for (let y = 0; y < 16; y += 4) { p(0, y, 16, 3, '#b5814a'); p(0, y, 16, 1, '#d3a468'); p(1, y + 1, 1, 1, K); p(14, y + 1, 1, 1, K); } });
   const people = SHIRTS.map(([c, C]) => { const pal = { h: '#5a3b2a', s: '#f0c39a', c, C, p: '#5c6788', b: '#4a3328' }, o: Record<string, Sprite> = {};
