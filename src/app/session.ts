@@ -21,7 +21,8 @@ export class Session {
     return this.acc;
   }
   file(): SaveFile { return { v: 1, id: this.id, epoch: this.epoch, at: this.savedAt, shared: this.shared, world: this.sim.w }; }
-  save() { this.lastSave = this.savedAt = Date.now(); return this.store.saveNow(this.file()); }
+  // 友だちの世界をまだ受け取っていない時は、空の世界を保存しない
+  save() { if (this.party && !this.party.has) return false; this.lastSave = this.savedAt = Date.now(); return this.store.saveNow(this.file()); }
   // ほかの世界に合わせる前に、今の世界を控えに残す
   backup() { this.store.backupNow({ ...this.file(), at: this.savedAt || Date.now() }); }
   // 誰も遊んでいなかった時間の分を、1回だけまとめて進める
