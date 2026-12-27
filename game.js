@@ -8,6 +8,7 @@ const sim_1 = require("core/sim.js");
 const art_1 = require("app/art.js");
 const dom_1 = require("app/dom.js");
 const render_1 = require("app/render.js");
+const party_1 = require("app/party.js");
 const save_1 = require("app/save.js");
 const session_1 = require("app/session.js");
 const walker_1 = require("app/walker.js");
@@ -43,6 +44,8 @@ class App {
         this.lastNo = '';
         this.lastNoAt = 0;
         this.tab = (0, save_1.rid)(6);
+        this.netSig = '';
+        this.shareAt = 0;
         this.hiddenAt = 0;
         this.lock = null;
         this.raw = [];
@@ -60,9 +63,24 @@ class App {
         document.addEventListener('gesturestart', e => e.preventDefault());
         document.addEventListener('dblclick', e => e.preventDefault());
         document.addEventListener('visibilitychange', () => this.visible(!document.hidden));
-        addEventListener('pagehide', () => this.s?.save());
+        addEventListener('pagehide', () => { if (!this.started)
+            return; this.sync(true); this.party?.leave(); this.s.save(); });
         addEventListener('storage', e => { if (e.key === 'g2d.open' && e.newValue && e.newValue !== this.tab && this.started)
             this.elsewhere(); });
+        addEventListener('hashchange', () => { if (this.linkId())
+            location.reload(); });
+        const link = this.linkId();
+        if (link) {
+            const f = this.store.loadNow(link);
+            history.replaceState(null, '', location.pathname + location.search.replace(/[?&]openExternalBrowser=1/, ''));
+            if (f) {
+                f.shared = true;
+                this.play(f);
+            }
+            else
+                this.invited(link);
+            return;
+        }
         const id = save_1.prefs.last, f = id ? this.store.loadNow(id) : null;
         if (f)
             this.play(f);
@@ -76,7 +94,95 @@ class App {
         this.s.paused = true;
         const c = this.cover((0, dom_1.h)('h1', {}, config_1.APP_NAME), (0, dom_1.h)('p', {}, '何も持たない所から、工場を広げていくゲームです。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); save_1.prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
     }
-    play(f) { save_1.prefs.last = f.id; this.begin(f.id, f.world, f.epoch); this.started = true; this.claim(); this.s.catchUp(f.at); this.showAway(); }
+    linkId() { return (location.hash.match(/^#w=([a-z0-9]{12,24})$/) || [])[1] || ''; }
+    // 招待リンクから初めて来た時
+    invited(id) {
+        this.begin(id, (0, sim_1.newWorld)(7), 0);
+        this.s.paused = true;
+        const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8', autocomplete: 'off', placeholder: '8文字まで', value: save_1.prefs.name });
+        name.value = save_1.prefs.name;
+        const c = this.cover((0, dom_1.h)('h1', {}, config_1.APP_NAME), (0, dom_1.h)('p', {}, '友だちの世界に招待されました。'), (0, dom_1.h)('label', { for: 'name' }, 'あなたの名前'), name, (0, dom_1.h)('p', { class: 'dim' }, 'スマホ同士を直接つなぐため、ネット上の番号（IPアドレス）が友だちに伝わります。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.started = true; this.claim(); this.s.shared = true; this.join(false); } }, '入る'), save_1.prefs.last ? (0, dom_1.h)('button', { class: 'quiet', onclick: () => location.reload() }, '自分の世界に戻る') : null));
+    }
+    play(f) { save_1.prefs.last = f.id; this.begin(f.id, f.world, f.epoch); this.s.savedAt = f.at; this.started = true; this.claim(); if (f.shared) {
+        this.s.shared = true;
+        this.join(true);
+        return;
+    } this.s.catchUp(f.at); this.showAway(); }
+    // ---- 友だち ----
+    get party() { return this.s?.party || null; }
+    join(has) {
+        const s = this.s;
+        let first = true;
+        new party_1.Party(s, save_1.prefs.name || '名なし', has, {
+            adopt: (w, why) => { const x = this.w.x, y = this.w.y, stay = s.sim.w.players[s.me] && why !== 'join'; s.sim = new sim_1.Sim(w); this.goalSig = this.bagSig = ''; if (!this.me)
+                return; if (!stay) {
+                this.w.x = this.me.x / 100;
+                this.w.y = this.me.y / 100;
+                this.v.cx = this.w.x;
+                this.v.cy = this.w.y;
+                this.goalShown = w.goal;
+            }
+            else {
+                this.w.x = x;
+                this.w.y = y;
+            } this.w.stop(); this.w.unstick(); save_1.prefs.last = s.id; s.save(); if (why === 'newer')
+                this.toast('進んでいる方の世界に合わせました。前の世界は控えに残っています'); },
+            lead: () => { const at = this.hiddenAt || (first ? s.savedAt : 0); this.hiddenAt = 0; if (at)
+                s.catchUp(at); this.showAway(); s.save(); if (!first && this.party.count > 1)
+                this.toast('世界を引きつぎました'); first = false; }, status: () => this.netHud(), toast: t => { if (this.started)
+                this.toast(t); }
+        });
+        this.netHud();
+    }
+    netHud() {
+        const p = this.party, el = $('net'), n = p ? p.count : 1, st = p ? p.status : '';
+        if (p && p.role !== 'seek')
+            this.hiddenAt = this.party.hidden ? this.hiddenAt : 0;
+        const slow = !!st && !!p && Date.now() - p.seeking > 6000, sig = [!!p, n, st, slow, this.started].join();
+        if (sig === this.netSig)
+            return;
+        this.netSig = sig;
+        el.hidden = !p || !this.started || !!this.tool;
+        el.replaceChildren(p ? `${n}人` : '');
+        const w = $('wait');
+        w.hidden = !st || !this.started;
+        if (!st)
+            return;
+        w.replaceChildren((0, dom_1.h)('div', { class: 't' }, st), ...(slow && !p.full ? [(0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { p.net.retryAll(); p.seeking = Date.now(); if (!p.net.ready)
+                    p.net.open(); this.netSig = ''; } }, 'もう一度つなぐ'), p.has ? (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.confirm('1人で続けますか？', '友だちが遊んでいる時は、世界が2つに分かれます。次につながった時に、長く遊んだ方の世界に合わせます。もう片方は控えに残ります。', '1人で続ける', () => p.alone()) }, '1人で続ける') : save_1.prefs.worlds().length ? (0, dom_1.h)('button', { class: 'quiet', onclick: () => { const o = save_1.prefs.worlds().find(q => q.id !== this.s.id); if (o)
+                    save_1.prefs.last = o.id; location.reload(); } }, '自分の世界に戻る') : null)] : []));
+    }
+    invite() {
+        const url = `${location.origin}${location.pathname}?openExternalBrowser=1#w=${this.s.id}`, send = async () => { const n = navigator; if (n.share) {
+            try {
+                await n.share({ title: config_1.APP_NAME, text: '一緒に遊ぼう', url });
+                return;
+            }
+            catch (e) {
+                if (e.name === 'AbortError')
+                    return;
+            }
+        } const out = (0, dom_1.h)('textarea', { readonly: true, rows: '3' }); out.value = url; const c = this.cover((0, dom_1.h)('h2', {}, '招待リンク'), (0, dom_1.h)('p', {}, 'このリンクを友だちに送ってください。'), out, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: async () => { try {
+                await n.clipboard.writeText(url);
+                this.toast('コピーしました');
+            }
+            catch {
+                out.select();
+                this.toast('長押しでコピーしてください');
+            } c.remove(); } }, 'コピーする'))); };
+        if (this.s.shared && save_1.prefs.name) {
+            void send();
+            return;
+        }
+        const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8', autocomplete: 'off', placeholder: '8文字まで' });
+        name.value = save_1.prefs.name;
+        const c = this.cover((0, dom_1.h)('h2', {}, '友だちと遊ぶ'), (0, dom_1.h)('p', {}, '招待リンクを知っている人が、この世界に入れます。4人までです。'), (0, dom_1.h)('label', { for: 'name' }, 'あなたの名前'), name, (0, dom_1.h)('p', { class: 'dim' }, 'スマホ同士を直接つなぐため、ネット上の番号（IPアドレス）が相手に伝わります。知っている友だちにだけ送ってください。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); if (!this.party) {
+                this.s.shared = true;
+                this.s.save();
+                this.join(true);
+            } void send(); } }, '招待リンクを送る'), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる')));
+    }
+    setName() { const n = save_1.prefs.name || '名なし'; this.s.send({ k: 'join', name: n }); this.party?.rename(n); }
     begin(id, world, epoch) {
         this.s = new session_1.Session(id, world, save_1.prefs.me(), this.store, epoch);
         if (!this.me) {
@@ -101,15 +207,23 @@ class App {
         localStorage.setItem('g2d.open', this.tab);
     }
     catch { /* 書けない */ } }
-    elsewhere() { this.s.paused = true; this.started = false; this.cover((0, dom_1.h)('h2', {}, 'ほかの画面で開いています'), (0, dom_1.h)('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
+    elsewhere() { this.party?.stop(); this.s.paused = true; this.started = false; this.cover((0, dom_1.h)('h2', {}, 'ほかの画面で開いています'), (0, dom_1.h)('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
     visible(on) {
         if (!this.started)
             return;
+        const p = this.party;
         if (!on) {
-            this.hiddenAt = Date.now();
+            if (!this.hiddenAt)
+                this.hiddenAt = Date.now();
             this.sync(true);
+            p?.leave();
             this.s.save();
             this.s.paused = true;
+            return;
+        }
+        if (p) {
+            p.back(Date.now() - (this.hiddenAt || Date.now()));
+            this.awake();
             return;
         }
         this.s.paused = false;
@@ -137,6 +251,14 @@ class App {
             for (const e of this.s.events.splice(0))
                 this.event(e);
         }
+        if (this.party) {
+            this.party.glide(dt);
+            if (this.now - this.shareAt > .1 && !this.s.paused) {
+                this.shareAt = this.now;
+                const q = this.self()[0];
+                this.party.net.fastAll({ t: 'p', x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100, d: q.dir, m: q.moving ? 1 : 0, s: q.swing > .7 ? 1 : 0, o: q.tool });
+            }
+        }
         for (const f of this.fx)
             f.t -= dt * .9;
         this.fx = this.fx.filter(f => f.t > 0);
@@ -159,7 +281,8 @@ class App {
         }
         this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, far: false });
     }
-    people() { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === data_1.O.tree || (w.swing > 0 && w.last === data_1.O.tree) ? 'axe' : o === data_1.O.boulder || (w.swing > 0 && w.last === data_1.O.boulder) ? 'hammer' : undefined }]; }
+    people() { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party.net.alive(m.slot), tool: m.tool })) : []; return [...friends, ...this.self()]; }
+    self() { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === data_1.O.tree || (w.swing > 0 && w.last === data_1.O.tree) ? 'axe' : o === data_1.O.boulder || (w.swing > 0 && w.last === data_1.O.boulder) ? 'hammer' : undefined }]; }
     look(id) { return Math.max(0, Object.keys(this.sim.w.players).indexOf(id)) % 4; }
     sync(force = false) { if (!force && this.now - this.posAt < 5)
         return; this.posAt = this.now; const x = Math.round(this.w.x * 100), y = Math.round(this.w.y * 100); if (this.me && (this.me.x !== x || this.me.y !== y)) {
@@ -184,8 +307,15 @@ class App {
         }
         if (e.k === 'done')
             return;
-        if (e.p !== this.s.me)
+        if (e.p !== this.s.me) {
+            const n = this.sim.w.players[e.p]?.name || '友だち';
+            if (e.k === 'built' && !data_1.LINE.has(e.b))
+                this.toast(`${n}さんが${data_1.BUILDS[e.b].name}を置きました`);
+            if (e.k === 'made' && data_1.RECIPES[e.r].tool)
+                this.toast(`${n}さんが${data_1.RECIPES[e.r].name}を作りました`);
+            this.w.unstick();
             return;
+        }
         const pop = (x, y, icon, text) => { const same = this.fx.filter(f => f.t > .75 && Math.abs(f.x - x) < 1).length; this.fx.push({ t: 1.2 + same * .15, x, y: y - same * .55, icon, text }); };
         if (e.k === 'got')
             pop(e.i % map_1.W + .5, ((e.i / map_1.W) | 0) + .2, e.item, `+${e.n}`);
@@ -311,7 +441,7 @@ class App {
         box.firstChild.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
     cover(...kids) { const c = (0, dom_1.h)('div', { class: 'cover' }, (0, dom_1.h)('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
     layout() {
-        this.ui.append((0, dom_1.h)('section', { id: 'goal', onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), (0, dom_1.h)('button', { id: 'menu', 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), (0, dom_1.h)('div', { id: 'toasts' }), (0, dom_1.h)('footer', { id: 'foot' }, (0, dom_1.h)('div', { id: 'bag', 'aria-label': '持ち物' }), (0, dom_1.h)('nav', { id: 'bar' }, (0, dom_1.h)('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), (0, dom_1.h)('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), (0, dom_1.h)('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))), (0, dom_1.h)('div', { id: 'build', hidden: true }), (0, dom_1.h)('section', { id: 'sheet', hidden: true }));
+        this.ui.append((0, dom_1.h)('section', { id: 'goal', onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), (0, dom_1.h)('button', { id: 'menu', 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), (0, dom_1.h)('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), (0, dom_1.h)('div', { id: 'toasts' }), (0, dom_1.h)('div', { id: 'wait', hidden: true }), (0, dom_1.h)('footer', { id: 'foot' }, (0, dom_1.h)('div', { id: 'bag', 'aria-label': '持ち物' }), (0, dom_1.h)('nav', { id: 'bar' }, (0, dom_1.h)('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), (0, dom_1.h)('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), (0, dom_1.h)('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))), (0, dom_1.h)('div', { id: 'build', hidden: true }), (0, dom_1.h)('section', { id: 'sheet', hidden: true }));
     }
     // ---- 上の帯と持ち物 ----
     hud() {
@@ -319,6 +449,7 @@ class App {
         el.hidden = !this.started || !!this.tool;
         $('foot').hidden = !!this.tool || !this.started;
         $('menu').hidden = !this.started || !!this.tool;
+        this.netHud();
         const bag = (0, sim_1.costList)(me.bag), sig = JSON.stringify([bag, cap]);
         if (sig !== this.bagSig) {
             this.bagSig = sig;
@@ -391,7 +522,7 @@ class App {
             this.closeSheet();
             return;
         }
-        const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? save_1.prefs.name : 0]);
+        const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? [save_1.prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party.net.alive(k)])]] : 0]);
         if (sig === sh.sig) {
             this.tickSheet(m);
             return;
@@ -453,10 +584,24 @@ class App {
     }
     menuSheet() {
         const slots = (0, dom_1.h)('div', {});
-        this.store.list(this.s.id).then(l => slots.append(...(l.length ? l.map(i => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, new Date(i.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(i.play * 100)}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => this.confirm('このセーブに戻しますか？', '今の世界は、控えとして残ります。', '戻す', async () => { const f = await this.store.load(this.s.id, i.slot); if (!f)
-                return this.toast('このセーブは読めませんでした'); this.s.save(); f.at = Date.now(); this.closeSheet(); this.begin(f.id, f.world, this.s.epoch + 1); this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [(0, dom_1.h)('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
-        return ['設定', [(0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('最初からやり直しますか？', '新しい世界が始まります。今の世界には戻れなくなります。', '最初から', () => { this.closeSheet(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '最初からやり直す')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 b93d7ea4`)]];
+        this.store.list(this.s.id).then(l => slots.append(...(l.length ? l.map(i => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, new Date(i.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(i.play * 100)}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => this.confirm('このセーブに戻しますか？', this.s.shared ? '全員の世界が戻ります。今の世界は、控えとして残ります。' : '今の世界は、控えとして残ります。', '戻す', async () => { const f = await this.store.load(this.s.id, i.slot); if (!f)
+                return this.toast('このセーブは読めませんでした'); this.closeSheet(); const q = this.party; if (q && q.role !== 'host')
+                return this.toast('今は友だちのスマホが世界を進めているので、戻せません'); this.s.backup(); const now = this.sim.w.play; if (q) {
+                this.s.sim = new sim_1.Sim(f.world);
+                this.sim.w.play = now;
+                q.restart();
+                this.goalSig = this.bagSig = '';
+                this.w.unstick();
+            }
+            else {
+                this.begin(f.id, f.world, this.s.epoch + 1);
+                this.sim.w.play = now;
+            } this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [(0, dom_1.h)('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
+        const p = this.party, friends = p ? [...p.hi].filter(([k]) => p.net.peers.has(k)).map(([k, v]) => { const q = p.net.peers.get(k); return (0, dom_1.h)('div', { class: 'line' }, `${v.name}さん`, (0, dom_1.h)('b', { class: p.net.alive(k) ? 'good' : 'dim' }, p.net.alive(k) ? 'つながっています' : q.away ? '画面を離れています' : 'つなぎ直しています')); }) : [];
+        const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
+        return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
+                ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 8c26f53b`)]];
     }
     confirm(title, text, yes, f) { const c = this.cover((0, dom_1.h)('h2', {}, title), (0, dom_1.h)('p', {}, text), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
     showAway() { const a = this.s.awayInfo; if (!a)
@@ -2422,6 +2567,826 @@ class Renderer {
 exports.Renderer = Renderer;
 
 },
+"app/party.js"(require,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.newRoom = exports.Party = void 0;
+// 友だちと遊ぶ係。親を1人に決め、親が操作に順番を付けて配る。全員が同じ計算をする
+const cmd_1 = require("core/cmd.js");
+const net_1 = require("app/net.js");
+const save_1 = require("app/save.js");
+const LOST_MS = 3500;
+class Party {
+    constructor(s, name, has, on) {
+        this.s = s;
+        this.name = name;
+        this.has = has;
+        this.on = on;
+        this.role = 'seek';
+        this.host = 0;
+        this.hi = new Map();
+        this.mates = new Map();
+        this.synced = new Set();
+        this.fresh = new Set();
+        this.frames = [];
+        this.full = false;
+        this.signal = 'wait';
+        this.since = Date.now();
+        this.nextTry = 0;
+        this.errors = 0;
+        this.asked = false;
+        this.hidden = false;
+        this.wantWorld = 0;
+        this.led = false;
+        this.seeking = 0;
+        this.lock = new net_1.Lock(s.id);
+        let kept = null;
+        const key = 'slot-' + s.id;
+        try {
+            kept = JSON.parse(sessionStorage.getItem(key) || 'null');
+        }
+        catch { /* なし */ }
+        this.net = new net_1.Net(s.id, { open: x => this.opened(x), close: x => this.gone(x), msg: (x, m) => this.msg(x, m), change: () => this.on.status(), signal: v => { if (v === 'full')
+                this.full = true; if (v === 'open')
+                this.signal = 'ok'; if (v === 'fail')
+                this.signal = 'bad'; this.on.status(); } }, { get: () => kept, set: v => { try {
+                sessionStorage.setItem(key, JSON.stringify(v));
+            }
+            catch { /* 書けない */ } } });
+        s.party = this;
+        s.paused = true;
+        this.seeking = Date.now();
+        this.net.open();
+        this.timer = setInterval(() => this.tick(), 250);
+    }
+    get status() {
+        if (this.full)
+            return 'この世界は4人でいっぱいです';
+        if (this.role !== 'seek')
+            return '';
+        if (this.signal === 'bad' || this.errors > 2)
+            return 'ネットにつながりません。通信を確かめています';
+        if (this.net.anyFail && !this.has)
+            return '友だちのスマホと直接つながりませんでした';
+        if (this.net.joining)
+            return '友だちとつないでいます';
+        if (!this.has && Date.now() - this.seeking > 9000)
+            return '今は誰も遊んでいません。友だちが開いている時に入れます';
+        return 'つないでいます';
+    }
+    get count() { return 1 + [...this.mates.values()].filter(m => this.net.alive(m.slot)).length; }
+    // ---- 親を決める ----
+    tick() {
+        const now = Date.now();
+        if (this.hidden)
+            return;
+        if (this.role === 'guest' && !this.net.alive(this.host) && now - (this.net.peers.get(this.host)?.last || 0) > LOST_MS)
+            this.seek(this.net.slot * 200);
+        if (this.role === 'seek' && now >= this.nextTry)
+            this.claim();
+        if (this.role === 'host' && this.lock.lost && now >= this.nextTry)
+            this.claim();
+        if (this.role === 'guest' && this.lock.held)
+            this.lock.release();
+        this.on.status();
+    }
+    seek(wait = 0) { if (this.role !== 'seek')
+        this.seeking = Date.now(); this.role = 'seek'; this.host = 0; this.frames = []; this.synced.clear(); this.fresh.clear(); this.s.paused = true; this.nextTry = Date.now() + wait; this.on.status(); }
+    claim() {
+        if (this.lock.trying || !this.has || this.full)
+            return;
+        this.nextTry = Date.now() + 2500;
+        this.lock.claim(r => {
+            if (this.hidden) {
+                this.lock.release();
+                return;
+            }
+            if (r === 'error') {
+                this.errors++;
+                this.on.status();
+                return;
+            }
+            this.errors = 0;
+            if (r === 'got') {
+                if (this.role === 'seek')
+                    this.lead();
+                return;
+            }
+            // ほかの人が親。直接つながっていれば、世界をもらう
+            if (this.role === 'seek')
+                this.hello();
+        });
+    }
+    lead() {
+        let e = this.s.epoch;
+        for (const h of this.hi.values())
+            e = Math.max(e, h.e);
+        this.s.epoch = e + 1;
+        this.role = 'host';
+        this.host = this.net.slot;
+        this.frames = [];
+        this.synced.clear();
+        this.fresh.clear();
+        const first = !this.led;
+        this.led = true;
+        this.s.paused = false;
+        this.on.lead(first);
+        for (const [slot] of this.hi)
+            if (this.net.alive(slot)) {
+                this.net.send(slot, { t: 'lead', e: this.s.epoch });
+                this.welcome(slot);
+            }
+        this.on.status();
+    }
+    // ネットにつながらない時に、自分で選んで1人で開く
+    alone() { this.lead(); }
+    // ---- 出入り ----
+    hello(slot) { const m = { t: 'hi', pid: this.s.me, name: this.name, host: this.role === 'host', lock: this.lock.held, e: this.s.epoch, play: this.has ? this.s.sim.w.play : 0, has: this.has }; if (slot)
+        this.net.send(slot, m);
+    else
+        this.net.all(m); }
+    rename(n) { this.name = n; this.hello(); }
+    opened(slot) { this.synced.delete(slot); this.hello(slot); }
+    gone(slot) { this.synced.delete(slot); this.fresh.delete(slot); if (slot === this.host && this.role === 'guest')
+        this.seek(this.net.slot * 200); }
+    welcome(slot) { const h = this.hi.get(slot); if (!h)
+        return; this.s.queue.push({ k: 'join', p: h.pid, name: h.name }); this.fresh.add(slot); }
+    // 親が前のセーブに戻した時。全員に配り直す
+    restart() { this.s.epoch++; this.synced.clear(); this.fresh.clear(); this.welcome0(); }
+    welcome0() { if (!this.s.sim.w.players[this.s.me])
+        this.s.queue.push({ k: 'join', p: this.s.me, name: this.name }); for (const [slot] of this.hi)
+        if (this.net.alive(slot)) {
+            this.net.send(slot, { t: 'lead', e: this.s.epoch });
+            this.welcome(slot);
+        } }
+    // 親が1回進めるたびに呼ばれる
+    stepped(c) {
+        const w = this.s.sim.w, f = { t: 'f', e: this.s.epoch, n: w.tick, c };
+        if (w.tick % 100 === 0)
+            f.h = this.s.sim.sum();
+        for (const slot of this.synced)
+            this.net.send(slot, f);
+        if (this.fresh.size) {
+            const m = { t: 'snap', e: this.s.epoch, w };
+            for (const slot of this.fresh) {
+                this.net.send(slot, m);
+                this.synced.add(slot);
+            }
+            this.fresh.clear();
+        }
+    }
+    // 参加者が、届いた順番どおりに進める
+    follow(dt) {
+        const s = this.s, q = this.frames;
+        s.acc += dt * 10 * (q.length > 4 ? 1.6 : 1);
+        if (q.length > 30)
+            s.acc = q.length;
+        while (s.acc >= 1 && q.length) {
+            s.acc -= 1;
+            const f = q.shift();
+            s.sim.step(f.c);
+            if (f.h !== undefined && f.h !== s.sim.sum() && !this.asked) {
+                this.asked = true;
+                this.net.send(this.host, { t: 'resync' });
+            }
+        }
+        s.acc = Math.min(1, s.acc);
+        return s.acc;
+    }
+    send(c) { if (this.role === 'guest')
+        this.net.send(this.host, { t: 'c', c });
+    else if (this.role === 'host')
+        this.s.queue.push(c); }
+    msg(slot, m) {
+        const s = this.s;
+        switch (m.t) {
+            case 'hi': {
+                const h = { pid: String(m.pid).slice(0, 16), name: String(m.name || '').slice(0, 8) || '名なし', host: !!m.host, lock: !!m.lock, e: Number(m.e) || 0, play: Number(m.play) || 0, has: !!m.has }, was = this.hi.get(slot);
+                this.hi.set(slot, h);
+                if (!was || was.pid !== h.pid) {
+                    this.mates.delete(slot);
+                    this.on.toast(`${h.name}さんが来ました`);
+                }
+                const mate = this.mates.get(slot);
+                if (mate)
+                    mate.name = h.name;
+                if (this.role === 'host') {
+                    if (h.host) {
+                        const win = this.lock.held !== h.lock ? this.lock.held : this.net.slot < slot;
+                        if (win)
+                            this.hello(slot);
+                        else {
+                            s.backup();
+                            this.lock.release();
+                            this.seek(1500);
+                            this.hello(slot);
+                        }
+                        return;
+                    }
+                    // 相手の世界の方が1分以上進んでいたら、そちらに合わせる。今の世界は控えに残す
+                    if (h.has && h.play > s.sim.w.play + 600 && !this.wantWorld) {
+                        this.wantWorld = slot;
+                        this.net.send(slot, { t: 'give' });
+                        setTimeout(() => { if (this.wantWorld === slot) {
+                            this.wantWorld = 0;
+                            this.welcome(slot);
+                        } }, 8000);
+                        return;
+                    }
+                    this.welcome(slot);
+                }
+                else if (h.host && this.role === 'seek')
+                    this.hello(slot);
+                this.on.status();
+                return;
+            }
+            case 'lead':
+                if (this.role === 'host') {
+                    this.hello(slot);
+                    return;
+                }
+                if (m.e >= s.epoch) {
+                    this.host = slot;
+                    this.frames = [];
+                }
+                return;
+            case 'give':
+                this.net.send(slot, { t: 'world', w: s.sim.w, at: s.savedAt, pid: s.me });
+                return;
+            case 'world': {
+                if (this.role !== 'host' || this.wantWorld !== slot || !(0, cmd_1.okWorld)(m.w))
+                    return;
+                this.wantWorld = 0;
+                s.backup();
+                this.on.adopt(m.w, 'newer');
+                s.epoch++;
+                const at = Number(m.at) || 0;
+                if (at > 0)
+                    s.catchUp(at);
+                this.synced.clear();
+                for (const [x] of this.hi)
+                    if (this.net.alive(x))
+                        this.welcome(x);
+                return;
+            }
+            case 'snap': {
+                if (this.role === 'host' || !(0, cmd_1.okWorld)(m.w) || typeof m.e !== 'number' || m.e < s.epoch && this.role === 'guest')
+                    return;
+                const first = this.role !== 'guest';
+                const w = m.w;
+                if (first && this.has && s.sim.w.play > w.play)
+                    s.backup();
+                this.role = 'guest';
+                this.host = slot;
+                this.frames = [];
+                this.asked = false;
+                s.epoch = m.e;
+                this.on.adopt(w, this.has ? 'sync' : 'join');
+                this.has = true;
+                s.paused = false;
+                s.acc = 0;
+                this.lock.release();
+                this.on.status();
+                return;
+            }
+            case 'f': {
+                if (this.role !== 'guest' || slot !== this.host || m.e !== s.epoch || !Array.isArray(m.c))
+                    return;
+                const want = s.sim.w.tick + this.frames.length + 1, n = m.n;
+                if (n < want)
+                    return;
+                if (n > want) {
+                    if (!this.asked) {
+                        this.asked = true;
+                        this.net.send(slot, { t: 'resync' });
+                    }
+                    return;
+                }
+                this.frames.push({ n, c: m.c, h: m.h });
+                return;
+            }
+            case 'c': {
+                const h = this.hi.get(slot);
+                if (this.role !== 'host' || !h || !this.synced.has(slot))
+                    return;
+                const c = (0, cmd_1.clean)(m.c, h.pid);
+                if (c)
+                    s.queue.push(c);
+                return;
+            }
+            case 'resync':
+                if (this.role === 'host') {
+                    this.synced.delete(slot);
+                    this.fresh.add(slot);
+                }
+                return;
+            case 'bye':
+            case 'hide':
+                if (slot === this.host && this.role === 'guest') {
+                    this.host = 0;
+                    if (typeof m.key === 'string')
+                        this.lock.key(m.key);
+                    this.seek(typeof m.key === 'string' ? 0 : 1500 + this.net.slot * 200);
+                }
+                this.synced.delete(slot);
+                return;
+            case 'p': {
+                const h = this.hi.get(slot), x = Number(m.x), y = Number(m.y);
+                if (!h || !(x >= 0 && x <= 64 && y >= 0 && y <= 64))
+                    return;
+                const o = this.mates.get(slot);
+                const dir = 'udlr'.includes(String(m.d)) ? String(m.d) : 'd';
+                const n = o || { slot, pid: h.pid, name: h.name, x, y, tx: x, ty: y, dir, moving: false, step: 0, swing: 0, seen: 0 };
+                Object.assign(n, { tx: x, ty: y, dir, moving: !!m.m, tool: m.o === 'axe' || m.o === 'hammer' ? m.o : undefined, seen: Date.now() });
+                if (m.s)
+                    n.swing = 1;
+                if (Math.hypot(n.x - x, n.y - y) > 4) {
+                    n.x = x;
+                    n.y = y;
+                }
+                this.mates.set(slot, n);
+                return;
+            }
+        }
+    }
+    glide(dt) { for (const m of this.mates.values()) {
+        const q = 1 - Math.pow(.0005, dt);
+        m.x += (m.tx - m.x) * q;
+        m.y += (m.ty - m.y) * q;
+        m.swing = Math.max(0, m.swing - dt * 3.2);
+        if (m.moving)
+            m.step += dt * 7;
+    } }
+    // ---- 画面を離れる、戻る ----
+    // 親の権利は、つながっている人のうち1人だけに手渡す。離れる知らせが紹介役に届かなくても、すぐ引きつげる
+    goodbye() { if (this.role !== 'host')
+        return; const next = [...this.synced].filter(x => this.net.alive(x)).sort()[0], key = this.lock.held ? this.lock.pass : undefined; for (const x of this.synced)
+        this.net.send(x, { t: 'bye', e: this.s.epoch, key: x === next ? key : undefined }); this.lock.release(); }
+    leave() { if (this.hidden)
+        return; this.hidden = true; this.goodbye(); this.net.all({ t: 'hide' }); this.seek(); }
+    back(away) { if (!this.hidden)
+        return; this.hidden = false; this.seeking = Date.now(); this.net.resume(away); this.nextTry = Date.now() + 300; setTimeout(() => { if (!this.hidden && this.role === 'seek')
+        this.hello(); }, 1100); }
+    stop() { this.goodbye(); this.hidden = true; clearInterval(this.timer); this.lock.release(); setTimeout(() => this.net.stop(), 200); this.s.party = null; }
+}
+exports.Party = Party;
+const newRoom = () => (0, save_1.rid)(16);
+exports.newRoom = newRoom;
+
+},
+"core/cmd.js"(require,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.okWorld = void 0;
+exports.clean = clean;
+// 友だちから届いた操作の形を確かめる。おかしな物は捨てる
+const data_1 = require("core/data.js");
+const int = (v, lo = -9999, hi = 1e6) => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+function clean(c, p) {
+    if (!c || typeof c !== 'object')
+        return null;
+    const o = c;
+    switch (o.k) {
+        case 'pos': return int(o.x) && int(o.y) ? { k: 'pos', p, x: o.x, y: o.y } : null;
+        case 'hit': return int(o.i, 0) ? { k: 'hit', p, i: o.i } : null;
+        case 'craft': return own(data_1.RECIPES, o.r) && int(o.n, 1) ? { k: 'craft', p, r: o.r, n: o.n } : null;
+        case 'build': return own(data_1.BUILDS, o.b) && int(o.x) && int(o.y) ? { k: 'build', p, b: o.b, x: o.x, y: o.y } : null;
+        case 'line': return own(data_1.BUILDS, o.b) && Array.isArray(o.t) && o.t.length <= 200 && o.t.every(q => Array.isArray(q) && q.length === 3 && q.every(v => int(v))) ? { k: 'line', p, b: o.b, t: o.t } : null;
+        case 'remove': return Array.isArray(o.ids) && o.ids.length <= 500 && o.ids.every(v => int(v, 0)) ? { k: 'remove', p, ids: o.ids } : null;
+        case 'put':
+        case 'take': return own(data_1.ITEMS, o.item) && int(o.id, 0) && int(o.n, 1) ? { k: o.k, p, id: o.id, item: o.item, n: o.n } : null;
+        case 'join': return typeof o.name === 'string' ? { k: 'join', p, name: o.name.slice(0, 8) } : null;
+    }
+    return null;
+}
+const okWorld = (w) => { const o = w; return !!o && o.v === 1 && typeof o.seed === 'number' && typeof o.tick === 'number' && Array.isArray(o.m) && o.m.every((m) => m && own(data_1.BUILDS, m.b)) && !!o.players && !!o.objs && !!o.stats; };
+exports.okWorld = okWorld;
+
+},
+"app/net.js"(require,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Lock = exports.Net = exports.SLOTS = void 0;
+// スマホ同士の直接通信。つながるか試すページで確かめた作りを、ゲーム用に直した物。
+// 紹介役(PeerServer)には接続の相談だけを送る。ゲームの中身は通らない
+const config_1 = require("core/config.js");
+const save_1 = require("app/save.js");
+exports.SLOTS = 4;
+const FAIL_MS = 20000, SILENT_MS = 3000, RETRY_MS = 8000, MAX_RETRY = 8, GLARE_MS = 2000, CHECK_MS = 1000, CHUNK = 12000;
+const SIGNAL = 'wss://0.peerjs.com/peerjs?key=peerjs&version=1.5.5';
+const ICE = { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] };
+const quiet = (ws) => { if (!ws)
+    return; ws.onclose = ws.onmessage = ws.onopen = ws.onerror = null; try {
+    ws.close();
+}
+catch { /* もう閉じている */ } };
+class Net {
+    constructor(room, on, keep) {
+        this.room = room;
+        this.on = on;
+        this.keep = keep;
+        this.peers = new Map();
+        this.slot = 1;
+        this.token = (0, save_1.rid)(16);
+        this.ready = false;
+        this.closed = false;
+        this.fails = 0;
+        this.ws = null;
+        this.queue = [];
+        this.beat = 0;
+        this.mid = 0;
+        const s = keep.get();
+        if (s) {
+            this.slot = s.slot;
+            this.token = s.token;
+        }
+        this.timer = setInterval(() => this.watch(), 500);
+    }
+    id(slot) { return `${config_1.KEY}-${this.room}-${slot}`; }
+    // ---- 紹介役 ----
+    open() {
+        if (this.closed)
+            return;
+        clearTimeout(this.wsTimer);
+        quiet(this.ws);
+        this.ready = false;
+        const ws = this.ws = new WebSocket(`${SIGNAL}&id=${this.id(this.slot)}&token=${this.token}`);
+        this.wsTimer = setTimeout(() => { if (ws === this.ws && !this.ready)
+            this.lost(); }, 10000);
+        ws.onmessage = e => { if (ws !== this.ws)
+            return; let m; try {
+            m = JSON.parse(e.data);
+        }
+        catch {
+            return;
+        } this.signal(m); };
+        ws.onclose = () => { if (ws === this.ws)
+            this.lost(); };
+    }
+    lost() { if (this.closed)
+        return; clearTimeout(this.wsTimer); const was = this.ready; this.ready = false; quiet(this.ws); this.ws = null; this.fails++; if (!was)
+        this.on.signal(this.fails > 2 ? 'fail' : 'retry'); this.wsTimer = setTimeout(() => this.open(), Math.min(1000 * 2 ** this.fails, 15000)); }
+    signal(m) {
+        if (m.type === 'OPEN') {
+            clearTimeout(this.wsTimer);
+            this.ready = true;
+            this.fails = 0;
+            this.keep.set({ slot: this.slot, token: this.token });
+            this.on.signal('open');
+            this.queue.splice(0).forEach(x => this.raw(x));
+            for (let s = 1; s <= exports.SLOTS; s++)
+                if (s !== this.slot && !this.alive(s) && !this.checking(s))
+                    this.ask(s);
+            return;
+        }
+        if (m.type === 'ID-TAKEN') {
+            clearTimeout(this.wsTimer);
+            quiet(this.ws);
+            this.ws = null;
+            if (this.slot >= exports.SLOTS) {
+                this.closed = true;
+                this.on.signal('full');
+                return;
+            }
+            this.slot++;
+            this.token = (0, save_1.rid)(16);
+            this.open();
+            return;
+        }
+        if (m.type === 'ERROR' || m.type === 'INVALID-KEY') {
+            this.lost();
+            return;
+        }
+        const pre = `${config_1.KEY}-${this.room}-`;
+        if (!m.src || !m.src.startsWith(pre))
+            return;
+        const slot = +m.src.slice(pre.length);
+        if (!(slot >= 1 && slot <= exports.SLOTS) || slot === this.slot)
+            return;
+        const p = this.peers.get(slot), d = m.payload;
+        if (m.type === 'EXPIRE') {
+            if (p && !p.connected && !p.hasRemote)
+                this.drop(p);
+            return;
+        }
+        if (!d)
+            return;
+        if (m.type === 'OFFER' && d.sdp && d.connectionId) {
+            if (p && this.waiting(p, GLARE_MS) && this.slot > slot)
+                return;
+            if (p)
+                p.away = false;
+            void this.answer(slot, d.connectionId, d.sdp);
+            return;
+        }
+        if (!p || p.cid !== d.connectionId || !p.pc)
+            return;
+        if (m.type === 'ANSWER' && d.sdp)
+            this.remote(p, d.sdp).catch(() => this.fail(p));
+        if (m.type === 'CANDIDATE' && d.candidate) {
+            if (p.hasRemote)
+                p.pc.addIceCandidate(d.candidate).catch(() => { });
+            else
+                p.ice.push(d.candidate);
+        }
+    }
+    raw(o) { if (this.ready && this.ws.readyState === 1)
+        this.ws.send(JSON.stringify(o));
+    else if (this.queue.length < 100)
+        this.queue.push(o); }
+    tell(slot, type, payload) { this.raw({ type, dst: this.id(slot), payload }); }
+    // ---- 相手ごと ----
+    peer(slot) { let p = this.peers.get(slot); if (!p) {
+        p = { slot, state: 'wait', connected: false, last: 0, silent: false, away: false, cid: null, mine: false, hasRemote: false, ice: [], began: 0, asked: 0, retry: 0, hideAt: 0, parts: new Map(), wait: 0 };
+        this.peers.set(slot, p);
+    } return p; }
+    alive(slot) { const p = this.peers.get(slot); return !!p && p.state === 'open' && Date.now() - p.last < SILENT_MS; }
+    waiting(p, ms = RETRY_MS) { return p.mine && !p.hasRemote && Date.now() - p.began < ms; }
+    checking(slot) { const p = this.peers.get(slot); return !!p && p.state === 'open' && !!p.wait && Date.now() - p.wait < CHECK_MS; }
+    // 紹介役に接続できていて、つながる途中の相手がいるか
+    get joining() { for (const p of this.peers.values())
+        if (p.state === 'connecting' || p.state === 'back')
+            return true; return false; }
+    get anyFail() { for (const p of this.peers.values())
+        if (p.state === 'fail')
+            return true; return false; }
+    shut(p) { if (p.pc) {
+        p.pc.onicecandidate = p.pc.ondatachannel = null;
+        for (const d of [p.r, p.u])
+            if (d)
+                d.onmessage = d.onopen = null;
+        try {
+            p.pc.close();
+        }
+        catch { /* 済み */ }
+    } p.r = p.u = undefined; p.parts.clear(); }
+    drop(p) { p.cid = null; this.shut(p); this.peers.delete(p.slot); this.on.change(); }
+    make(slot, cid) {
+        const p = this.peer(slot);
+        this.shut(p);
+        if (p.state === 'open')
+            this.on.close(slot);
+        Object.assign(p, { cid, ice: [], hasRemote: false, state: p.connected ? 'back' : 'connecting', began: Date.now() });
+        const pc = p.pc = new RTCPeerConnection(ICE);
+        pc.onicecandidate = e => { if (e.candidate)
+            this.tell(slot, 'CANDIDATE', { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate, type: 'data', connectionId: cid }); };
+        this.on.change();
+        return p;
+    }
+    async offer(slot) {
+        const cid = 'dc_' + (0, save_1.rid)(12), p = this.make(slot, cid);
+        p.mine = true;
+        this.wire(p, p.pc.createDataChannel('r', { ordered: true }));
+        this.wire(p, p.pc.createDataChannel('u', { ordered: false, maxRetransmits: 0 }));
+        try {
+            const o = await p.pc.createOffer();
+            await p.pc.setLocalDescription(o);
+            if (p.cid === cid)
+                this.tell(slot, 'OFFER', { sdp: { type: o.type, sdp: o.sdp }, type: 'data', connectionId: cid, label: cid, reliable: true, serialization: 'json' });
+        }
+        catch {
+            if (p.cid === cid)
+                this.fail(p);
+        }
+    }
+    async answer(slot, cid, sdp) {
+        const p = this.make(slot, cid);
+        p.mine = false;
+        p.pc.ondatachannel = e => this.wire(p, e.channel);
+        try {
+            await this.remote(p, sdp);
+            if (p.cid !== cid)
+                return;
+            const a = await p.pc.createAnswer();
+            await p.pc.setLocalDescription(a);
+            if (p.cid === cid)
+                this.tell(slot, 'ANSWER', { sdp: { type: a.type, sdp: a.sdp }, type: 'data', connectionId: cid });
+        }
+        catch {
+            if (p.cid === cid)
+                this.fail(p);
+        }
+    }
+    async remote(p, sdp) { const pc = p.pc; await pc.setRemoteDescription(sdp); if (p.pc !== pc)
+        return; p.hasRemote = true; p.ice.splice(0).forEach(c => pc.addIceCandidate(c).catch(() => { })); }
+    wire(p, dc) {
+        const cid = p.cid;
+        if (dc.label === 'u')
+            p.u = dc;
+        else
+            p.r = dc;
+        const up = () => { if (p.cid !== cid || p.state === 'open' || p.r?.readyState !== 'open' || p.u?.readyState !== 'open')
+            return; Object.assign(p, { state: 'open', connected: true, retry: 0, last: Date.now(), silent: false, away: false, asked: 0 }); this.on.open(p.slot); this.on.change(); };
+        dc.onopen = up;
+        if (dc.readyState === 'open')
+            up();
+        dc.onmessage = e => { if (p.cid !== cid)
+            return; up(); let m; try {
+            m = JSON.parse(e.data);
+        }
+        catch {
+            return;
+        } this.take(p, m); };
+    }
+    take(p, m) {
+        const now = Date.now();
+        p.last = now;
+        p.wait = 0;
+        if (p.silent) {
+            p.silent = false;
+            this.on.change();
+        }
+        if (m.t !== 'hide' && now - p.hideAt > 1500)
+            p.away = false;
+        if (m.t === 'ping') {
+            this.fast(p.slot, { t: 'pong', at: m.at });
+            return;
+        }
+        if (m.t === 'pong') {
+            p.rtt = Math.max(0, now - m.at);
+            return;
+        }
+        if (m.t === 'hide') {
+            p.away = true;
+            p.hideAt = now;
+            this.on.change();
+            this.on.msg(p.slot, m);
+            return;
+        }
+        // 長い物は分けて届く。全部そろったら1つに戻す
+        if (m.t === '#') {
+            const id = m.id, a = p.parts.get(id) || [];
+            a[m.i] = String(m.s);
+            p.parts.set(id, a);
+            if (p.parts.size > 4)
+                p.parts.delete([...p.parts.keys()][0]);
+            if (Object.keys(a).length === m.n) {
+                p.parts.delete(id);
+                let x;
+                try {
+                    x = JSON.parse(a.join(''));
+                }
+                catch {
+                    return;
+                }
+                this.on.msg(p.slot, x);
+            }
+            return;
+        }
+        this.on.msg(p.slot, m);
+    }
+    // 必ず順番どおり届ける
+    send(slot, m) {
+        const p = this.peers.get(slot);
+        if (!p || p.r?.readyState !== 'open')
+            return;
+        const s = JSON.stringify(m);
+        try {
+            if (s.length <= CHUNK) {
+                p.r.send(s);
+                return;
+            }
+            const id = ++this.mid, n = Math.ceil(s.length / CHUNK);
+            for (let i = 0; i < n; i++)
+                p.r.send(JSON.stringify({ t: '#', id, i, n, s: s.slice(i * CHUNK, (i + 1) * CHUNK) }));
+        }
+        catch { /* 切れた直後 */ }
+    }
+    all(m) { for (const p of this.peers.values())
+        if (p.state === 'open')
+            this.send(p.slot, m); }
+    // 届かなくてもよい、新しさが大事な物
+    fast(slot, m) { const p = this.peers.get(slot); if (p?.u?.readyState === 'open' && p.u.bufferedAmount < 65536)
+        try {
+            p.u.send(JSON.stringify(m));
+        }
+        catch { /* 切れた直後 */ } }
+    fastAll(m) { for (const p of this.peers.values())
+        if (p.state === 'open')
+            this.fast(p.slot, m); }
+    fail(p) { p.state = 'fail'; this.on.close(p.slot); this.on.change(); }
+    ask(slot) { const p = this.peer(slot); if (this.waiting(p))
+        return; p.asked = Date.now(); void this.offer(slot); }
+    retryAll() { for (const p of [...this.peers.values()])
+        if (p.state === 'fail') {
+            p.retry = 0;
+            p.connected = false;
+            this.ask(p.slot);
+        } }
+    watch() {
+        const now = Date.now();
+        if (this.ready && now - this.beat > 5000) {
+            this.beat = now;
+            this.raw({ type: 'HEARTBEAT' });
+        }
+        for (const p of [...this.peers.values()]) {
+            if (p.state === 'open') {
+                this.fast(p.slot, { t: 'ping', at: now });
+                if (!p.silent && now - p.last > SILENT_MS) {
+                    p.silent = true;
+                    this.on.change();
+                }
+            }
+            if ((p.state === 'connecting' || p.state === 'back') && now - p.began > FAIL_MS) {
+                if (p.connected && p.retry < MAX_RETRY && !p.away)
+                    p.began = now;
+                else if (p.connected)
+                    this.drop(p);
+                else if (p.hasRemote)
+                    this.fail(p);
+                else
+                    this.drop(p);
+                continue;
+            }
+            const mute = p.connected && !p.away && now - p.last > RETRY_MS;
+            if (mute && this.ready && !document.hidden && now - p.asked > RETRY_MS) {
+                if (p.retry < MAX_RETRY) {
+                    p.retry++;
+                    this.ask(p.slot);
+                }
+                else
+                    this.drop(p);
+            }
+            if (p.away && now - p.last > 120000)
+                this.drop(p);
+        }
+    }
+    resume(away) {
+        const at = Date.now();
+        if (away > 3000 || !this.ready)
+            this.open();
+        for (const p of this.peers.values()) {
+            if (!p.connected)
+                continue;
+            p.retry = 0;
+            p.wait = at;
+            this.fast(p.slot, { t: 'ping', at });
+            setTimeout(() => { if (p.wait === at && !(p.state !== 'open' && this.waiting(p)))
+                this.ask(p.slot); }, CHECK_MS);
+        }
+    }
+    stop() { this.closed = true; clearInterval(this.timer); clearTimeout(this.wsTimer); quiet(this.ws); this.ws = null; for (const p of this.peers.values())
+        this.shut(p); this.peers.clear(); }
+}
+exports.Net = Net;
+// 親になる権利。紹介役は同じ番号を1人にしか渡さないので、親は必ず1人になる
+class Lock {
+    constructor(room) {
+        this.room = room;
+        this.ws = null;
+        this.token = (0, save_1.rid)(16);
+        this.held = false;
+        this.trying = false;
+    }
+    claim(done) {
+        if (this.trying)
+            return;
+        if (this.held && this.ws?.readyState === 1) {
+            done('got');
+            return;
+        }
+        this.trying = true;
+        quiet(this.ws);
+        const ws = this.ws = new WebSocket(`${SIGNAL}&id=${config_1.KEY}-${this.room}-host&token=${this.token}`);
+        let over = false;
+        const end = (r) => { if (over)
+            return; over = true; clearTimeout(this.timer); this.trying = false; if (r !== 'got') {
+            quiet(ws);
+            if (this.ws === ws)
+                this.ws = null;
+        } done(r); };
+        this.timer = setTimeout(() => end('error'), 8000);
+        ws.onmessage = e => { let m; try {
+            m = JSON.parse(e.data);
+        }
+        catch {
+            return;
+        } if (m.type === 'OPEN') {
+            this.held = true;
+            clearInterval(this.beat);
+            this.beat = setInterval(() => { if (ws.readyState === 1)
+                ws.send('{"type":"HEARTBEAT"}'); }, 5000);
+            end('got');
+        }
+        else if (m.type === 'ID-TAKEN') {
+            this.held = false;
+            end('taken');
+        }
+        else if (m.type === 'ERROR' || m.type === 'INVALID-KEY')
+            end('error'); };
+        ws.onclose = () => { if (this.ws !== ws)
+            return; if (!over)
+            end('error');
+        else
+            this.ws = null; };
+    }
+    get pass() { return this.token; }
+    key(k) { this.token = k.slice(0, 32); }
+    get lost() { return this.held && (!this.ws || this.ws.readyState > 1) && !this.trying; }
+    release() { if (this.held)
+        this.token = (0, save_1.rid)(16); this.held = false; this.trying = false; clearTimeout(this.timer); clearInterval(this.beat); quiet(this.ws); this.ws = null; }
+}
+exports.Lock = Lock;
+
+},
 "app/save.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.prefs = exports.rid = exports.LocalStore = void 0;
@@ -2432,24 +3397,53 @@ class LocalStore {
     k(id, slot) { return `${config_1.KEY}.w.${id}.${slot}`; }
     // 画面を閉じる瞬間にも間に合うように、待たずに書く
     saveNow(f) {
-        const s = JSON.stringify(f);
+        const s = JSON.stringify(f), k = this.k(f.id, 'cur');
         try {
-            localStorage.setItem(this.k(f.id, 'cur'), s);
+            localStorage.setItem(k, s);
         }
         catch {
-            return false;
-        }
-        try {
-            const idx = JSON.parse(localStorage.getItem(this.k(f.id, 'list')) || '[]');
-            if (!idx.length || f.at - idx[0].at >= BACKUP_MS || f.at < idx[0].at) {
-                const slot = 'b' + ((idx.length ? +idx[0].slot.slice(1) + 1 : 0) % BACKUPS);
-                localStorage.setItem(this.k(f.id, slot), s);
-                localStorage.setItem(this.k(f.id, 'list'), JSON.stringify([{ slot, at: f.at, play: f.world.play, goal: f.world.goal }, ...idx.filter(i => i.slot !== slot)].slice(0, BACKUPS)));
+            this.prune(f.id);
+            try {
+                localStorage.setItem(k, s);
+            }
+            catch {
+                return false;
             }
         }
-        catch { /* 控えが書けなくても、最新は残っている */ }
+        exports.prefs.note(f);
+        const idx = this.index(f.id);
+        if (!idx.length || f.at - idx[0].at >= BACKUP_MS || f.at < idx[0].at)
+            this.backupNow(f);
         return true;
     }
+    index(id) { try {
+        const l = JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]');
+        return Array.isArray(l) ? l : [];
+    }
+    catch {
+        return [];
+    } }
+    backupNow(f) {
+        const idx = this.index(f.id), slot = 'b' + ((idx.length ? +idx[0].slot.slice(1) + 1 : 0) % BACKUPS);
+        try {
+            localStorage.setItem(this.k(f.id, slot), JSON.stringify(f));
+            localStorage.setItem(this.k(f.id, 'list'), JSON.stringify([{ slot, at: f.at, play: f.world.play, goal: f.world.goal }, ...idx.filter(i => i.slot !== slot)].slice(0, BACKUPS)));
+        }
+        catch { /* 控えが書けなくても、最新は残っている */ }
+    }
+    // 端末の空きが足りない時は、ほかの世界の古い控えから消す。最新のセーブは消さない
+    prune(keep) { for (const w of exports.prefs.worlds()) {
+        const l = this.index(w.id), n = w.id === keep ? 2 : 0;
+        for (const i of l.slice(n))
+            try {
+                localStorage.removeItem(this.k(w.id, i.slot));
+            }
+            catch { /* なし */ }
+        try {
+            localStorage.setItem(this.k(w.id, 'list'), JSON.stringify(l.slice(0, n)));
+        }
+        catch { /* なし */ }
+    } }
     loadNow(id, slot = 'cur') {
         try {
             const f = JSON.parse(localStorage.getItem(this.k(id, slot)) || 'null');
@@ -2461,21 +3455,12 @@ class LocalStore {
     }
     async load(id, slot) { return this.loadNow(id, slot) || (slot ? null : this.newest(id)); }
     async save(f) { return this.saveNow(f); }
-    async list(id) { try {
-        return JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]');
-    }
-    catch {
-        return [];
-    } }
-    newest(id) { try {
-        const l = JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]');
-        for (const i of l) {
-            const f = this.loadNow(id, i.slot);
-            if (f)
-                return f;
-        }
-    }
-    catch { /* なし */ } return null; }
+    async list(id) { return this.index(id); }
+    newest(id) { for (const i of this.index(id)) {
+        const f = this.loadNow(id, i.slot);
+        if (f)
+            return f;
+    } return null; }
 }
 exports.LocalStore = LocalStore;
 const get = (k) => { try {
@@ -2497,6 +3482,15 @@ exports.prefs = {
     } return id; },
     get name() { return get('name') || ''; }, set name(v) { set('name', v.slice(0, 8)); },
     get last() { return get('last') || ''; }, set last(v) { set('last', v); },
+    // この端末で遊んだ世界の一覧
+    worlds() { try {
+        const l = JSON.parse(get('worlds') || '[]');
+        return Array.isArray(l) ? l : [];
+    }
+    catch {
+        return [];
+    } },
+    note(f) { set('worlds', JSON.stringify([{ id: f.id, at: f.at, play: f.world.play, shared: !!f.shared }, ...exports.prefs.worlds().filter(w => w.id !== f.id)].slice(0, 12))); },
     get zoom() { return +(get('zoom') || 0); }, set zoom(v) { set('zoom', String(v)); },
 };
 
@@ -2519,20 +3513,32 @@ class Session {
         this.lastSave = 0;
         this.paused = false;
         this.awayInfo = null;
+        this.party = null;
+        this.shared = false;
+        this.savedAt = 0;
         this.sim = new sim_1.Sim(world);
         this.epoch = epoch;
     }
-    send(c) { this.queue.push({ ...c, p: this.me }); }
+    send(c) { const x = { ...c, p: this.me }; if (this.party)
+        this.party.send(x);
+    else
+        this.queue.push(x); }
     // 描く前に毎回呼ぶ。進んだ割合(0〜1)を返す
     update(dt) {
         if (this.paused)
             return 0;
-        this.acc += Math.min(dt, 1) * config_1.TPS;
-        while (this.acc >= 1) {
-            this.acc -= 1;
-            const c = this.queue;
-            this.queue = [];
-            this.sim.step(c);
+        const guest = this.party?.role === 'guest';
+        if (guest)
+            this.party.follow(dt);
+        else {
+            this.acc += Math.min(dt, 1) * config_1.TPS;
+            while (this.acc >= 1) {
+                this.acc -= 1;
+                const c = this.queue;
+                this.queue = [];
+                this.sim.step(c);
+                this.party?.stepped(c);
+            }
         }
         if (this.sim.events.length) {
             this.events.push(...this.sim.events);
@@ -2542,8 +3548,10 @@ class Session {
             this.save();
         return this.acc;
     }
-    file() { return { v: 1, id: this.id, epoch: this.epoch, at: Date.now(), world: this.sim.w }; }
-    save() { this.lastSave = Date.now(); return this.store.saveNow(this.file()); }
+    file() { return { v: 1, id: this.id, epoch: this.epoch, at: this.savedAt, shared: this.shared, world: this.sim.w }; }
+    save() { this.lastSave = this.savedAt = Date.now(); return this.store.saveNow(this.file()); }
+    // ほかの世界に合わせる前に、今の世界を控えに残す
+    backup() { this.store.backupNow({ ...this.file(), at: this.savedAt || Date.now() }); }
     // 誰も遊んでいなかった時間の分を、1回だけまとめて進める
     catchUp(since) {
         const ms = Date.now() - since;

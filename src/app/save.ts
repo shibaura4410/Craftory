@@ -2,8 +2,9 @@
 import { KEY } from '../core/config';
 import { World } from '../core/sim';
 
-export interface SaveFile { v: 1; id: string; epoch: number; at: number; world: World }
+export interface SaveFile { v: 1; id: string; epoch: number; at: number; shared?: boolean; world: World }
 export interface SaveInfo { slot: string; at: number; play: number; goal: number }
+export interface WorldInfo { id: string; at: number; play: number; shared: boolean }
 export interface Store {
   load(id: string, slot?: string): Promise<SaveFile | null>;
   save(f: SaveFile): Promise<boolean>;
@@ -14,25 +15,25 @@ export class LocalStore implements Store {
   private k(id: string, slot: string) { return `${KEY}.w.${id}.${slot}`; }
   // 画面を閉じる瞬間にも間に合うように、待たずに書く
   saveNow(f: SaveFile): boolean {
-    const s = JSON.stringify(f);
-    try { localStorage.setItem(this.k(f.id, 'cur'), s); } catch { return false; }
-    try {
-      const idx: SaveInfo[] = JSON.parse(localStorage.getItem(this.k(f.id, 'list')) || '[]');
-      if (!idx.length || f.at - idx[0].at >= BACKUP_MS || f.at < idx[0].at) {
-        const slot = 'b' + ((idx.length ? +idx[0].slot.slice(1) + 1 : 0) % BACKUPS);
-        localStorage.setItem(this.k(f.id, slot), s);
-        localStorage.setItem(this.k(f.id, 'list'), JSON.stringify([{ slot, at: f.at, play: f.world.play, goal: f.world.goal }, ...idx.filter(i => i.slot !== slot)].slice(0, BACKUPS)));
-      }
-    } catch { /* 控えが書けなくても、最新は残っている */ }
+    const s = JSON.stringify(f), k = this.k(f.id, 'cur');
+    try { localStorage.setItem(k, s); } catch { this.prune(f.id); try { localStorage.setItem(k, s); } catch { return false; } }
+    prefs.note(f); const idx = this.index(f.id); if (!idx.length || f.at - idx[0].at >= BACKUP_MS || f.at < idx[0].at) this.backupNow(f);
     return true;
   }
+  private index(id: string): SaveInfo[] { try { const l = JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } }
+  backupNow(f: SaveFile) {
+    const idx = this.index(f.id), slot = 'b' + ((idx.length ? +idx[0].slot.slice(1) + 1 : 0) % BACKUPS);
+    try { localStorage.setItem(this.k(f.id, slot), JSON.stringify(f)); localStorage.setItem(this.k(f.id, 'list'), JSON.stringify([{ slot, at: f.at, play: f.world.play, goal: f.world.goal }, ...idx.filter(i => i.slot !== slot)].slice(0, BACKUPS))); } catch { /* 控えが書けなくても、最新は残っている */ }
+  }
+  // 端末の空きが足りない時は、ほかの世界の古い控えから消す。最新のセーブは消さない
+  private prune(keep: string) { for (const w of prefs.worlds()) { const l = this.index(w.id), n = w.id === keep ? 2 : 0; for (const i of l.slice(n)) try { localStorage.removeItem(this.k(w.id, i.slot)); } catch { /* なし */ } try { localStorage.setItem(this.k(w.id, 'list'), JSON.stringify(l.slice(0, n))); } catch { /* なし */ } } }
   loadNow(id: string, slot = 'cur'): SaveFile | null {
     try { const f = JSON.parse(localStorage.getItem(this.k(id, slot)) || 'null'); return f && f.v === 1 && f.world && Array.isArray(f.world.m) ? f : null; } catch { return null; }
   }
   async load(id: string, slot?: string) { return this.loadNow(id, slot) || (slot ? null : this.newest(id)); }
   async save(f: SaveFile) { return this.saveNow(f); }
-  async list(id: string): Promise<SaveInfo[]> { try { return JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]'); } catch { return []; } }
-  private newest(id: string) { try { const l: SaveInfo[] = JSON.parse(localStorage.getItem(this.k(id, 'list')) || '[]'); for (const i of l) { const f = this.loadNow(id, i.slot); if (f) return f; } } catch { /* なし */ } return null; }
+  async list(id: string): Promise<SaveInfo[]> { return this.index(id); }
+  private newest(id: string) { for (const i of this.index(id)) { const f = this.loadNow(id, i.slot); if (f) return f; } return null; }
 }
 const get = (k: string) => { try { return localStorage.getItem(`${KEY}.${k}`); } catch { return null; } };
 const set = (k: string, v: string) => { try { localStorage.setItem(`${KEY}.${k}`, v); } catch { /* 書けない */ } };
@@ -41,5 +42,8 @@ export const prefs = {
   me() { let id = get('me'); if (!id) { id = rid(8); set('me', id); } return id; },
   get name() { return get('name') || ''; }, set name(v: string) { set('name', v.slice(0, 8)); },
   get last() { return get('last') || ''; }, set last(v: string) { set('last', v); },
+  // この端末で遊んだ世界の一覧
+  worlds(): WorldInfo[] { try { const l = JSON.parse(get('worlds') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } },
+  note(f: SaveFile) { set('worlds', JSON.stringify([{ id: f.id, at: f.at, play: f.world.play, shared: !!f.shared }, ...prefs.worlds().filter(w => w.id !== f.id)].slice(0, 12))); },
   get zoom() { return +(get('zoom') || 0); }, set zoom(v: number) { set('zoom', String(v)); },
 };

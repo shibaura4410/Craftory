@@ -89,3 +89,9 @@ label{display:block;text-align:left;font-size:13px;color:var(--dim);margin:10px 
 textarea{width:100%;font-size:14px;-webkit-user-select:text;user-select:text}
 @media (min-width:600px){#ui{border:0}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+/* 友だち */
+#net{position:absolute;top:calc(var(--top) + 60px);right:8px;width:46px;min-height:30px;height:30px;padding:0;background:rgba(58,49,68,.94);border:2px solid var(--ink);color:var(--ok);font-size:14px}
+#wait{position:absolute;left:24px;right:24px;top:40%;background:rgba(43,36,51,.95);border-radius:14px;padding:14px 16px;text-align:center;font-weight:700}
+#wait .btns{flex-direction:column}
+.body h2{margin:18px 0 4px}
+.body>h2:first-child{margin-top:4px}

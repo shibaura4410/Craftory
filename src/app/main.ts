@@ -6,6 +6,7 @@ import { costList, Ev, Machine, newWorld, Sim, total } from '../core/sim';
 import { makeArt, Mk } from './art';
 import { h } from './dom';
 import { Fx, Ghost, Person, Renderer, View } from './render';
+import { Party } from './party';
 import { LocalStore, prefs, rid, SaveFile } from './save';
 import { Session } from './session';
 import { Walker } from './walker';
@@ -30,8 +31,10 @@ class App {
   start() {
     document.title = APP_NAME; this.layout(); this.resize(); addEventListener('resize', () => this.resize()); this.input();
     addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('dblclick', e => e.preventDefault());
-    document.addEventListener('visibilitychange', () => this.visible(!document.hidden)); addEventListener('pagehide', () => this.s?.save());
+    document.addEventListener('visibilitychange', () => this.visible(!document.hidden)); addEventListener('pagehide', () => { if (!this.started) return; this.sync(true); this.party?.leave(); this.s.save(); });
     addEventListener('storage', e => { if (e.key === 'g2d.open' && e.newValue && e.newValue !== this.tab && this.started) this.elsewhere(); });
+    addEventListener('hashchange', () => { if (this.linkId()) location.reload(); });
+    const link = this.linkId(); if (link) { const f = this.store.loadNow(link); history.replaceState(null, '', location.pathname + location.search.replace(/[?&]openExternalBrowser=1/, '')); if (f) { f.shared = true; this.play(f); } else this.invited(link); return; }
     const id = prefs.last, f = id ? this.store.loadNow(id) : null;
     if (f) this.play(f); else if (id) this.store.load(id).then(g => (g ? this.play(g) : this.title())); else this.title();
   }
@@ -39,18 +42,48 @@ class App {
     this.begin(rid(16), newWorld(7), 1); this.s.paused = true;
     const c = this.cover(h('h1', {}, APP_NAME), h('p', {}, '何も持たない所から、工場を広げていくゲームです。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { c.remove(); this.s.paused = false; this.started = true; this.claim(); this.s.save(); prefs.last = this.s.id; this.goalSig = ''; } }, 'はじめる')));
   }
-  play(f: SaveFile) { prefs.last = f.id; this.begin(f.id, f.world, f.epoch); this.started = true; this.claim(); this.s.catchUp(f.at); this.showAway(); }
+  linkId() { return (location.hash.match(/^#w=([a-z0-9]{12,24})$/) || [])[1] || ''; }
+  // 招待リンクから初めて来た時
+  invited(id: string) {
+    this.begin(id, newWorld(7), 0); this.s.paused = true; const name = h('input', { id: 'name', maxlength: '8', autocomplete: 'off', placeholder: '8文字まで', value: prefs.name }); name.value = prefs.name;
+    const c = this.cover(h('h1', {}, APP_NAME), h('p', {}, '友だちの世界に招待されました。'), h('label', { for: 'name' }, 'あなたの名前'), name, h('p', { class: 'dim' }, 'スマホ同士を直接つなぐため、ネット上の番号（IPアドレス）が友だちに伝わります。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { prefs.name = name.value.trim() || '名なし'; c.remove(); this.started = true; this.claim(); this.s.shared = true; this.join(false); } }, '入る'), prefs.last ? h('button', { class: 'quiet', onclick: () => location.reload() }, '自分の世界に戻る') : null));
+  }
+  play(f: SaveFile) { prefs.last = f.id; this.begin(f.id, f.world, f.epoch); this.s.savedAt = f.at; this.started = true; this.claim(); if (f.shared) { this.s.shared = true; this.join(true); return; } this.s.catchUp(f.at); this.showAway(); }
+  // ---- 友だち ----
+  get party() { return this.s?.party || null; }
+  join(has: boolean) {
+    const s = this.s; let first = true;
+    new Party(s, prefs.name || '名なし', has, {
+      adopt: (w, why) => { const x = this.w.x, y = this.w.y, stay = s.sim.w.players[s.me] && why !== 'join'; s.sim = new Sim(w); this.goalSig = this.bagSig = ''; if (!this.me) return; if (!stay) { this.w.x = this.me.x / 100; this.w.y = this.me.y / 100; this.v.cx = this.w.x; this.v.cy = this.w.y; this.goalShown = w.goal; } else { this.w.x = x; this.w.y = y; } this.w.stop(); this.w.unstick(); prefs.last = s.id; s.save(); if (why === 'newer') this.toast('進んでいる方の世界に合わせました。前の世界は控えに残っています'); },
+      lead: () => { const at = this.hiddenAt || (first ? s.savedAt : 0); this.hiddenAt = 0; if (at) s.catchUp(at); this.showAway(); s.save(); if (!first && this.party!.count > 1) this.toast('世界を引きつぎました'); first = false; }, status: () => this.netHud(), toast: t => { if (this.started) this.toast(t); } });
+    this.netHud();
+  }
+  netSig = ''; shareAt = 0;
+  netHud() {
+    const p = this.party, el = $('net'), n = p ? p.count : 1, st = p ? p.status : ''; if (p && p.role !== 'seek') this.hiddenAt = this.party!.hidden ? this.hiddenAt : 0; const slow = !!st && !!p && Date.now() - p.seeking > 6000, sig = [!!p, n, st, slow, this.started].join(); if (sig === this.netSig) return; this.netSig = sig;
+    el.hidden = !p || !this.started || !!this.tool; el.replaceChildren(p ? `${n}人` : ''); const w = $('wait'); w.hidden = !st || !this.started; if (!st) return;
+    w.replaceChildren(h('div', { class: 't' }, st), ...(slow && !p!.full ? [h('div', { class: 'btns' }, h('button', { onclick: () => { p!.net.retryAll(); p!.seeking = Date.now(); if (!p!.net.ready) p!.net.open(); this.netSig = ''; } }, 'もう一度つなぐ'), p!.has ? h('button', { class: 'quiet', onclick: () => this.confirm('1人で続けますか？', '友だちが遊んでいる時は、世界が2つに分かれます。次につながった時に、長く遊んだ方の世界に合わせます。もう片方は控えに残ります。', '1人で続ける', () => p!.alone()) }, '1人で続ける') : prefs.worlds().length ? h('button', { class: 'quiet', onclick: () => { const o = prefs.worlds().find(q => q.id !== this.s.id); if (o) prefs.last = o.id; location.reload(); } }, '自分の世界に戻る') : null)] : []));
+  }
+  invite() {
+    const url = `${location.origin}${location.pathname}?openExternalBrowser=1#w=${this.s.id}`, send = async () => { const n = navigator as Navigator; if (n.share) { try { await n.share({ title: APP_NAME, text: '一緒に遊ぼう', url }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; } } const out = h('textarea', { readonly: true, rows: '3' }); out.value = url; const c = this.cover(h('h2', {}, '招待リンク'), h('p', {}, 'このリンクを友だちに送ってください。'), out, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: async () => { try { await n.clipboard.writeText(url); this.toast('コピーしました'); } catch { out.select(); this.toast('長押しでコピーしてください'); } c.remove(); } }, 'コピーする'))); };
+    if (this.s.shared && prefs.name) { void send(); return; }
+    const name = h('input', { id: 'name', maxlength: '8', autocomplete: 'off', placeholder: '8文字まで' }); name.value = prefs.name;
+    const c = this.cover(h('h2', {}, '友だちと遊ぶ'), h('p', {}, '招待リンクを知っている人が、この世界に入れます。4人までです。'), h('label', { for: 'name' }, 'あなたの名前'), name, h('p', { class: 'dim' }, 'スマホ同士を直接つなぐため、ネット上の番号（IPアドレス）が相手に伝わります。知っている友だちにだけ送ってください。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); if (!this.party) { this.s.shared = true; this.s.save(); this.join(true); } void send(); } }, '招待リンクを送る'), h('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる')));
+  }
+  setName() { const n = prefs.name || '名なし'; this.s.send({ k: 'join', name: n }); this.party?.rename(n); }
   begin(id: string, world: ReturnType<typeof newWorld>, epoch: number) {
     this.s = new Session(id, world, prefs.me(), this.store, epoch); if (!this.me) { this.s.send({ k: 'join', name: prefs.name || 'あなた' }); this.sim.step(this.s.queue.splice(0)); this.sim.events = []; }
     this.w = new Walker(() => this.sim); this.w.x = this.me.x / 100; this.w.y = this.me.y / 100; this.w.unstick(); this.v.cx = this.w.x; this.v.cy = this.w.y; this.goalShown = this.sim.w.goal; this.goalSig = this.bagSig = '';
     if (!this.last) { this.last = performance.now(); requestAnimationFrame(t => this.frame(t)); }
   }
   claim() { try { localStorage.setItem('g2d.open', this.tab); } catch { /* 書けない */ } }
-  elsewhere() { this.s.paused = true; this.started = false; this.cover(h('h2', {}, 'ほかの画面で開いています'), h('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
+  elsewhere() { this.party?.stop(); this.s.paused = true; this.started = false; this.cover(h('h2', {}, 'ほかの画面で開いています'), h('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
   hiddenAt = 0; lock: { release(): Promise<void> } | null = null;
   visible(on: boolean) {
     if (!this.started) return;
-    if (!on) { this.hiddenAt = Date.now(); this.sync(true); this.s.save(); this.s.paused = true; return; }
+    const p = this.party;
+    if (!on) { if (!this.hiddenAt) this.hiddenAt = Date.now(); this.sync(true); p?.leave(); this.s.save(); this.s.paused = true; return; }
+    if (p) { p.back(Date.now() - (this.hiddenAt || Date.now())); this.awake(); return; }
     this.s.paused = false; if (this.hiddenAt) { this.s.catchUp(this.hiddenAt); this.hiddenAt = 0; this.showAway(); } this.awake();
   }
   async awake() { try { this.lock = await (navigator as unknown as { wakeLock: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock.request('screen'); } catch { /* 使えない端末 */ } }
@@ -63,12 +96,14 @@ class App {
       this.w.update(dt, this.stick && !this.tool ? [this.stick.dx, this.stick.dy] : null, { hit: i => this.hit(i), open: id => this.openMachine(id) }); this.sync();
       for (const e of this.s.events.splice(0)) this.event(e);
     }
+    if (this.party) { this.party.glide(dt); if (this.now - this.shareAt > .1 && !this.s.paused) { this.shareAt = this.now; const q = this.self()[0]; this.party.net.fastAll({ t: 'p', x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100, d: q.dir, m: q.moving ? 1 : 0, s: q.swing > .7 ? 1 : 0, o: q.tool }); } }
     for (const f of this.fx) f.t -= dt * .9; this.fx = this.fx.filter(f => f.t > 0); for (const [i, v] of this.hits) { if (v - dt * 3 <= 0) this.hits.delete(i); else this.hits.set(i, v - dt * 3); }
     if (!this.tool) { const q = 1 - Math.pow(.002, dt); this.v.cx += (this.w.x - this.v.cx) * q; this.v.cy += (this.w.y - this.v.cy) * q; }
     if (this.now - this.markAt > .4) { this.markAt = this.now; this.mark = this.tool || !this.started ? null : this.findMark(); this.hud(); this.refresh(); }
     this.r.draw({ sim: this.sim, view: this.v, alpha, time: this.now, people: this.people(), ghost: this.tool?.ghost || null, mark: this.mark, fx: this.fx, hits: this.hits, stick: this.stick && !this.tool ? this.stick : null, far: false });
   }
-  people(): Person[] { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === O.tree || (w.swing > 0 && w.last === O.tree) ? 'axe' : o === O.boulder || (w.swing > 0 && w.last === O.boulder) ? 'hammer' : undefined }]; }
+  people(): Person[] { const friends = this.party ? [...this.party.mates.values()].map(m => ({ x: m.x, y: m.y, dir: m.dir, step: m.step, moving: m.moving, swing: m.swing, look: this.look(m.pid), name: m.name, me: false, dim: !this.party!.net.alive(m.slot), tool: m.tool })) : []; return [...friends, ...this.self()]; }
+  self(): Person[] { const w = this.w, a = w.act, o = a && a.t === 'gather' ? this.sim.objAt(a.i) : 0; return [{ x: w.x, y: w.y, dir: w.dir, step: w.step, moving: w.moving, swing: w.swing, look: this.look(this.s.me), name: this.me.name, me: true, tool: o === O.tree || (w.swing > 0 && w.last === O.tree) ? 'axe' : o === O.boulder || (w.swing > 0 && w.last === O.boulder) ? 'hammer' : undefined }]; }
   look(id: string) { return Math.max(0, Object.keys(this.sim.w.players).indexOf(id)) % 4; }
   sync(force = false) { if (!force && this.now - this.posAt < 5) return; this.posAt = this.now; const x = Math.round(this.w.x * 100), y = Math.round(this.w.y * 100); if (this.me && (this.me.x !== x || this.me.y !== y)) { if (force) { this.me.x = x; this.me.y = y; } else this.s.send({ k: 'pos', x, y }); } }
   hit(i: number) { this.hits.set(i, 1); this.s.send({ k: 'hit', i }); }
@@ -76,7 +111,7 @@ class App {
   event(e: Ev) {
     if (e.k === 'goal') { const g = GOALS[e.g]; this.toast(g.got, true); if (this.tool) this.endTool(); this.goalSig = ''; if (e.g === GOALS.length - 1) this.finish(); return; }
     if (e.k === 'done') return;
-    if (e.p !== this.s.me) return;
+    if (e.p !== this.s.me) { const n = this.sim.w.players[e.p]?.name || '友だち'; if (e.k === 'built' && !LINE.has(e.b)) this.toast(`${n}さんが${BUILDS[e.b].name}を置きました`); if (e.k === 'made' && RECIPES[e.r].tool) this.toast(`${n}さんが${RECIPES[e.r].name}を作りました`); this.w.unstick(); return; }
     const pop = (x: number, y: number, icon: string, text: string) => { const same = this.fx.filter(f => f.t > .75 && Math.abs(f.x - x) < 1).length; this.fx.push({ t: 1.2 + same * .15, x, y: y - same * .55, icon, text }); };
     if (e.k === 'got') pop(e.i % W + .5, ((e.i / W) | 0) + .2, e.item, `+${e.n}`);
     if (e.k === 'moved') { const m = this.sim.byId.get(e.id); if (m) pop(m.x + BUILDS[m.b].w / 2, m.y, e.item, `${e.put ? '−' : '+'}${e.n}`); this.refresh(true); }
@@ -118,14 +153,14 @@ class App {
   toast(t: string, gold = false) { const e = h('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
   cover(...kids: (Node | null)[]) { const c = h('div', { class: 'cover' }, h('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
   layout() {
-    this.ui.append(h('section', { id: 'goal', onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('div', { id: 'toasts' }),
+    this.ui.append(h('section', { id: 'goal', onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), h('div', { id: 'toasts' }), h('div', { id: 'wait', hidden: true }),
       h('footer', { id: 'foot' }, h('div', { id: 'bag', 'aria-label': '持ち物' }), h('nav', { id: 'bar' }, h('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), h('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), h('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))),
       h('div', { id: 'build', hidden: true }), h('section', { id: 'sheet', hidden: true }));
   }
 
   // ---- 上の帯と持ち物 ----
   hud() {
-    const me = this.me, sim = this.sim, g = GOALS[sim.w.goal], el = $('goal'), cap = sim.cap(me); el.hidden = !this.started || !!this.tool; $('foot').hidden = !!this.tool || !this.started; $('menu').hidden = !this.started || !!this.tool;
+    const me = this.me, sim = this.sim, g = GOALS[sim.w.goal], el = $('goal'), cap = sim.cap(me); el.hidden = !this.started || !!this.tool; $('foot').hidden = !!this.tool || !this.started; $('menu').hidden = !this.started || !!this.tool; this.netHud();
     const bag = costList(me.bag), sig = JSON.stringify([bag, cap]);
     if (sig !== this.bagSig) { this.bagSig = sig; $('bag').replaceChildren(...bag.map(([i, n]) => h('span', { class: 'chip' + (n >= cap ? ' full' : ''), 'aria-label': `${ITEMS[i].name} ${n}` }, this.icon(i), n >= cap ? `${n} 満` : String(n)))); }
     if (sim.w.goal !== this.goalShown) { this.goalShown = sim.w.goal; this.hintOpen = true; el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); }
@@ -152,7 +187,7 @@ class App {
   closeSheet() { this.sheet = null; $('sheet').hidden = true; }
   refresh(force = false) {
     const sh = this.sheet; if (!sh || (this.touching && !force)) return; const sim = this.sim, me = this.me, m = sh.id ? sim.byId.get(sh.id) : undefined; if (sh.id && !m) { this.closeSheet(); return; }
-    const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? prefs.name : 0]);
+    const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? [prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party!.net.alive(k)])]] : 0]);
     if (sig === sh.sig) { this.tickSheet(m); return; } sh.sig = sig; const el = $('sheet'), old = el.querySelector('.body'), y = old ? old.scrollTop : 0;
     const [title, body] = sh.kind === 'craft' ? this.craftSheet() : sh.kind === 'build' ? this.buildSheet() : sh.kind === 'tech' ? this.techSheet() : sh.kind === 'menu' ? this.menuSheet() : this.machineSheet(m!);
     el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, title), h('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), h('div', { class: 'body' }, ...body)); el.querySelector('.body')!.scrollTop = y; this.tickSheet(m);
@@ -198,9 +233,12 @@ class App {
     return [d.name, [h('p', { class: 'msg' }, d.note), net ? row('power' as Item, '使う力 / 届く力', `${net.use} / ${net.have}`) : null!, net && net.use > net.have && net.have ? h('p', { class: 'badt msg' }, '機械が多くて力が足りません。水車を増やしてつなぎます。') : null!, away].filter(Boolean)];
   }
   menuSheet(): [string, Node[]] {
-    const slots = h('div', {}); this.store.list(this.s.id).then(l => slots.append(...(l.length ? l.map(i => h('div', { class: 'item' }, h('span', {}), h('div', {}, h('div', { class: 't' }, new Date(i.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('div', { class: 's' }, `遊んだ時間 ${time(i.play * 100)}`)), h('div', { class: 'acts' }, h('button', { onclick: () => this.confirm('このセーブに戻しますか？', '今の世界は、控えとして残ります。', '戻す', async () => { const f = await this.store.load(this.s.id, i.slot); if (!f) return this.toast('このセーブは読めませんでした'); this.s.save(); f.at = Date.now(); this.closeSheet(); this.begin(f.id, f.world, this.s.epoch + 1); this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [h('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
-    return ['設定', [h('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), h('div', { class: 'btns' }, h('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), h('button', { onclick: () => { this.v.k = this.zoom0(); prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), h('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), h('h2', {}, '前のセーブ'), slots,
-      h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => this.confirm('最初からやり直しますか？', '新しい世界が始まります。今の世界には戻れなくなります。', '最初から', () => { this.closeSheet(); this.begin(rid(16), newWorld(7), 1); prefs.last = this.s.id; this.s.save(); }) }, '最初からやり直す')), h('p', { class: 'dim' }, `${APP_NAME} 試作 版 __VERSION__`)]];
+    const slots = h('div', {}); this.store.list(this.s.id).then(l => slots.append(...(l.length ? l.map(i => h('div', { class: 'item' }, h('span', {}), h('div', {}, h('div', { class: 't' }, new Date(i.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('div', { class: 's' }, `遊んだ時間 ${time(i.play * 100)}`)), h('div', { class: 'acts' }, h('button', { onclick: () => this.confirm('このセーブに戻しますか？', this.s.shared ? '全員の世界が戻ります。今の世界は、控えとして残ります。' : '今の世界は、控えとして残ります。', '戻す', async () => { const f = await this.store.load(this.s.id, i.slot); if (!f) return this.toast('このセーブは読めませんでした'); this.closeSheet(); const q = this.party; if (q && q.role !== 'host') return this.toast('今は友だちのスマホが世界を進めているので、戻せません'); this.s.backup(); const now = this.sim.w.play; if (q) { this.s.sim = new Sim(f.world); this.sim.w.play = now; q.restart(); this.goalSig = this.bagSig = ''; this.w.unstick(); } else { this.begin(f.id, f.world, this.s.epoch + 1); this.sim.w.play = now; } this.s.save(); this.toast('前のセーブに戻しました'); }) }, '戻す')))) : [h('p', { class: 'dim' }, '控えは、遊んでいる間に5分ごとに自動で残ります。')])));
+    const p = this.party, friends = p ? [...p.hi].filter(([k]) => p.net.peers.has(k)).map(([k, v]) => { const q = p.net.peers.get(k)!; return h('div', { class: 'line' }, `${v.name}さん`, h('b', { class: p.net.alive(k) ? 'good' : 'dim' }, p.net.alive(k) ? 'つながっています' : q.away ? '画面を離れています' : 'つなぎ直しています')); }) : [];
+    const others = prefs.worlds().filter(w => w.id !== this.s.id);
+    return ['設定', [h('h2', {}, '友だちと遊ぶ'), ...friends, h('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? h('button', { onclick: () => { const name = h('input', { id: 'name', maxlength: '8' }); name.value = prefs.name; const c = this.cover(h('h2', {}, '名前を変える'), name, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => { prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${prefs.name}`) : null), h('h2', {}, 'セーブ'), h('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), h('div', { class: 'btns' }, h('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), h('button', { onclick: () => { this.v.k = this.zoom0(); prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), h('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), h('h2', {}, '前のセーブ'), slots,
+      ...(others.length ? [h('h2', {}, 'ほかの世界'), ...others.map(w => h('div', { class: 'item' }, h('span', {}), h('div', {}, h('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), h('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), h('div', { class: 'acts' }, h('button', { onclick: () => { this.s.save(); prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
+      h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin(rid(16), newWorld(7), 1); prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), h('p', { class: 'dim' }, `${APP_NAME} 試作 版 __VERSION__`)]];
   }
   confirm(title: string, text: string, yes: string, f: () => void) { const c = this.cover(h('h2', {}, title), h('p', {}, text), h('div', { class: 'btns' }, h('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), h('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
   showAway() { const a = this.s.awayInfo; if (!a) return; this.s.awayInfo = null; this.goalSig = ''; const c = this.cover(h('h2', {}, '留守の間にできた物'), h('p', {}, `${time(a.ms)}ぶん、機械が働きました。${a.capped ? '（進むのは8時間までです）' : ''}`), h('div', { class: 'chips' }, ...a.gain.map(([i, n]) => h('span', { class: 'chip ok' }, this.icon(i), `${ITEMS[i].name} +${n}`))), a.full ? h('p', { class: 'dim' }, '途中で倉庫がいっぱいになりました。倉庫を増やすと、もっとたまります。') : null, a.noFuel ? h('p', { class: 'dim' }, 'かまどは燃料が切れて止まっています。') : null, h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続ける'))); }
