@@ -48,6 +48,8 @@ export function makeMap(seed: number): GameMap {
   blob(28, 23, 4, 3, T.rock, 3); blob(31, 38, 2, 3, T.clay, 4);
   blob(left[7] - 6, 7, 5, 3, T.rock, 5); blob(left[54] - 6, 56, 4, 3, T.rock, 6); blob(left[26] + RW + 6, 25, 4, 4, T.rock, 7); blob(left[52] + RW + 7, 46, 4, 3, T.rock, 8);
   blob(left[17] - 3, 18, 2, 2, T.clay, 9); blob(left[36] + RW + 2, 36, 2, 3, T.clay, 10); blob(left[57] + RW + 2, 57, 2, 3, T.clay, 11);
+  // 石炭は、あとの版で足した。ほかの岩場や川には重ねず、草の上にだけ置く
+  const seam = (bx: number, by: number, rx: number, ry: number, k: number) => { for (let y = by - ry; y <= by + ry; y++) for (let x = bx - rx; x <= bx + rx; x++) { if (!inside(x, y) || (x >= 0 && y >= 0 && x < OLD && y < OLD) || terr[i0(x, y)] !== T.grass) continue; if (((x - bx) * (x - bx) * 100) / (rx * rx) + ((y - by) * (y - by) * 100) / (ry * ry) < 85 + r(x, y, k, 30)) terr[i0(x, y)] = T.coal; } };
   // 外側の鉱石。銅は北の小川の手前、すずは川の向こう、鉄は小川の奥
   const j = (k: number, n: number) => r(k, 77, 23, n * 2 + 1) - n;
   blob(8 + j(1, 3), -8, 5, 4, T.copper, 31); blob(12 + j(2, 3), 73, 5, 4, T.copper, 32);
@@ -56,12 +58,13 @@ export function makeMap(seed: number): GameMap {
   blob(-16, -8 + j(8, 2), 5, 4, T.rock, 38); blob(80, 25 + j(9, 5), 5, 5, T.rock, 39); blob(-14, 62 + j(10, 4), 5, 4, T.rock, 40); blob(74, -24, 5, 3, T.rock, 41);
   blob(20, -12, 2, 2, T.clay, 42); blob(74, 68, 2, 2, T.clay, 43); blob(-18, 12, 3, 3, T.clay, 44); blob(84, 48, 3, 3, T.clay, 45);
   // 木は森ごとにまとめる
+  seam(-19 + r(1, 5, 31, 3), 12 + r(2, 5, 31, 5), 7, 6, 32); seam(79 + r(3, 5, 31, 5), 9 + r(4, 5, 31, 5), 6, 6, 33); seam(55 + r(5, 5, 31, 5), 87 + r(6, 5, 31, 3), 6, 5, 34);
   const forest = (x: number, y: number) => {
     const s = 8, gx = Math.floor(x / s), gy = Math.floor(y / s), fx = x - gx * s, fy = y - gy * s;
     const v = (a: number, b: number) => r(a, b, 12, 100);
     return (v(gx, gy) * (s - fx) * (s - fy) + v(gx + 1, gy) * fx * (s - fy) + v(gx, gy + 1) * (s - fx) * fy + v(gx + 1, gy + 1) * fx * fy) / (s * s);
   };
-  const ORE: Record<number, number> = { [T.copper]: O.copper, [T.tin]: O.tin, [T.iron]: O.iron };
+  const ORE: Record<number, number> = { [T.copper]: O.copper, [T.tin]: O.tin, [T.iron]: O.iron, [T.coal]: O.coal };
   for (let y = A; y < B; y++) for (let x = A; x < B; x++) {
     const i = i0(x, y), t = terr[i], n = r(x, y, 13, 1000), dx = Math.abs(x + OFF - SPAWN.x), dy = Math.abs(y + OFF - SPAWN.y), near = dx < 5 && dy < 5;
     if (ORE[t]) { if (n < 420) obj[i] = ORE[t]; continue; }

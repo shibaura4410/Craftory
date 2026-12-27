@@ -1,5 +1,5 @@
 // 材料、道具、機械、目標の一覧。後の時代はここに足す。計算の仕組みは sim.ts にある。
-export type Item = 'stone' | 'twig' | 'vine' | 'flake' | 'log' | 'plank' | 'gear' | 'clay' | 'brick' | 'charcoal' | 'cuore' | 'tinore' | 'copper' | 'bronze' | 'ironore' | 'iron';
+export type Item = 'stone' | 'twig' | 'vine' | 'flake' | 'log' | 'plank' | 'gear' | 'clay' | 'brick' | 'charcoal' | 'cuore' | 'tinore' | 'copper' | 'bronze' | 'ironore' | 'iron' | 'coal' | 'pipe' | 'part';
 export type Tool = 'axe' | 'hammer' | 'basket' | 'pick' | 'cart';
 export type Cost = Partial<Record<Item, number>>;
 
@@ -20,18 +20,21 @@ export const ITEMS: Record<Item, { name: string; from: string }> = {
   bronze: { name: '青銅', from: '銅とすずをとかして混ぜる' },
   ironore: { name: '鉄鉱石', from: '赤い岩場' },
   iron: { name: '鉄', from: '鉄鉱石をとかす' },
+  coal: { name: '石炭', from: '黒い岩場' },
+  pipe: { name: 'パイプ', from: '鉄から作る' },
+  part: { name: '機械の部品', from: '鉄と青銅から作る' },
 };
 export const ITEM_IDS = Object.keys(ITEMS) as Item[];
 export const TOOLS: Record<Tool, { name: string }> = { axe: { name: '石おの' }, hammer: { name: '石づち' }, basket: { name: '背負いかご' }, pick: { name: '青銅のつるはし' }, cart: { name: '手おし車' } };
 
 // 地面
-export const T = { grass: 0, water: 1, shallow: 2, sand: 3, clay: 4, rock: 5, copper: 6, tin: 7, iron: 8 } as const;
+export const T = { grass: 0, water: 1, shallow: 2, sand: 3, clay: 4, rock: 5, copper: 6, tin: 7, iron: 8, coal: 9 } as const;
 
-export const ORE: Record<number, Item> = { 6: 'cuore', 7: 'tinore', 8: 'ironore' }; // 鉱石の地面で、ほり機が掘る物
+export const ORE: Record<number, Item> = { 6: 'cuore', 7: 'tinore', 8: 'ironore', 9: 'coal' }; // 鉱石の地面で、ほり機が掘る物
 
 // 地面にある物。番号は地図の中で使う
 export interface ObjDef { name: string; hits: number; give: Cost; tool?: Tool; regrow: number; solid?: boolean; need?: string }
-export const O = { none: 0, pebble: 1, twig: 2, vine: 3, tree: 4, boulder: 5, copper: 6, tin: 7, iron: 8 } as const;
+export const O = { none: 0, pebble: 1, twig: 2, vine: 3, tree: 4, boulder: 5, copper: 6, tin: 7, iron: 8, coal: 9 } as const;
 export const OBJS: Record<number, ObjDef> = {
   1: { name: '石ころ', hits: 1, give: { stone: 1 }, regrow: 900 },
   2: { name: '枝', hits: 1, give: { twig: 1 }, regrow: 900 },
@@ -41,6 +44,7 @@ export const OBJS: Record<number, ObjDef> = {
   6: { name: '銅の岩', hits: 3, give: { cuore: 2 }, tool: 'hammer', regrow: 1800, solid: true, need: '素手では割れません。石づちが必要です' },
   7: { name: 'すずの岩', hits: 3, give: { tinore: 2 }, tool: 'hammer', regrow: 1800, solid: true, need: '素手では割れません。石づちが必要です' },
   8: { name: '鉄の岩', hits: 3, give: { ironore: 2 }, tool: 'pick', regrow: 1800, solid: true, need: '石づちでは割れません。青銅のつるはしが必要です' },
+  9: { name: '石炭の岩', hits: 3, give: { coal: 3 }, tool: 'pick', regrow: 1800, solid: true, need: '石づちでは割れません。青銅のつるはしが必要です' },
 };
 export const BAG = 20, BAG_BASKET = 50, BAG_CART = 300;
 
@@ -53,10 +57,12 @@ export const RECIPES: Record<string, Recipe> = {
   plank: { name: '板', cost: { log: 1 }, item: 'plank', n: 2, note: '丸太を割って平らにする' },
   gear: { name: '木の歯車', cost: { plank: 2 }, item: 'gear', n: 1, note: '力を伝える部品' },
   pick: { name: '青銅のつるはし', cost: { bronze: 8, plank: 4 }, tool: 'pick', note: '鉄の岩を割れて、どの岩も1回で割れるようになる' },
+  part: { name: '機械の部品', cost: { iron: 2, bronze: 1 }, item: 'part', n: 2, note: '強い力に耐える、金属の歯車と軸' },
+  pipe: { name: 'パイプ', cost: { iron: 1 }, item: 'pipe', n: 2, note: '水を通す。蒸気機関に水を届ける' },
   cart: { name: '手おし車', cost: { bronze: 6, plank: 30, gear: 8 }, tool: 'cart', note: '1種類につき300個まで持てるようになる' },
 };
 
-export type Kind = 'burner' | 'store' | 'source' | 'shaft' | 'maker' | 'belt' | 'bridge' | 'site' | 'smelt' | 'bellows';
+export type Kind = 'burner' | 'store' | 'source' | 'shaft' | 'maker' | 'belt' | 'bridge' | 'site' | 'smelt' | 'bellows' | 'steam' | 'pipe' | 'rail' | 'station';
 export interface BuildDef {
   name: string; kind: Kind; w: number; h: number; cost: Cost; note: string;
   on?: 'water' | 'rock' | 'clay' | 'ore' | 'wood'; // 置ける地面。書かなければ陸のどこでも
@@ -70,10 +76,12 @@ export interface BuildDef {
   from?: Item; to?: Item; self?: boolean; // burner が焼く物とできる物。self は燃料がいらない
   melts?: string[]; speed?: number;       // smelt がとかせる物と、速さの倍率
   into?: string;                          // site が完成した時に変わる建物
+  deep?: boolean;                         // 動いているポンプの近くでだけ掘れる
   hide?: boolean;                         // 「建てる」には出さない
   up?: { cost: Cost; set: Partial<BuildDef>; note: string }[]; // 強化。レベル2、レベル3の順
 }
-export const FUEL: Partial<Record<Item, number>> = { twig: 1, log: 5, charcoal: 10 };
+export const FUEL: Partial<Record<Item, number>> = { twig: 1, log: 5, charcoal: 10, coal: 20 };
+export const DRY = 9, WET = 3; // ポンプが水をぬける広さと、1台で水を送れる蒸気機関の数
 export const AIR_MAX = 600, AIR_PUMP = 50; // 炉に送った風。手で1回押すと5秒ぶん
 
 // 炉でとかす物
@@ -82,6 +90,9 @@ export const MELTS: Record<string, Melt> = {
   copper: { name: '銅', cost: { cuore: 2, charcoal: 1 }, to: 'copper', n: 2, time: 60 },
   bronze: { name: '青銅', cost: { copper: 3, tinore: 1, charcoal: 1 }, to: 'bronze', n: 4, time: 80 },
   iron: { name: '鉄', cost: { ironore: 2, charcoal: 2 }, to: 'iron', n: 2, time: 80, lv: 2 },
+  ironc: { name: '鉄（石炭で）', cost: { ironore: 2, coal: 2 }, to: 'iron', n: 2, time: 80, lv: 2 },
+  part: { name: '機械の部品', cost: { iron: 2, bronze: 1 }, to: 'part', n: 2, time: 40 },
+  pipe: { name: 'パイプ', cost: { iron: 1 }, to: 'pipe', n: 2, time: 30 },
 };
 export const BAKE: { from: Item; to: Item } = { from: 'clay', to: 'brick' };
 
@@ -115,13 +126,25 @@ Object.assign(BUILDS, {
   logger: { name: '水車のこぎり', kind: 'maker', w: 2, h: 2, on: 'wood', power: 2, item: 'log', time: 30, capOut: 20, cost: { plank: 24, gear: 8, bronze: 8 }, up: [{ cost: { stone: 300, gear: 8, bronze: 12 }, set: { time: 15, capOut: 80 }, note: '切る速さが2倍' }, { cost: { stone: 1200, gear: 20, iron: 12 }, set: { time: 7.5, capOut: 320 }, note: '切る速さが4倍' }],
     note: '森の中に置く。力が届くと、丸太を切り出し続ける' },
   blast: { name: '大きな製鉄炉', kind: 'site', w: 3, h: 3, cost: { stone: 100 }, needs: { stone: 2000, brick: 200, bronze: 40, iron: 40 }, into: 'blaston', note: '材料をみんなで運び込んで完成させる。炉8台分の速さで鉄を作る' },
-  blaston: { name: '大きな製鉄炉', kind: 'smelt', w: 3, h: 3, hide: true, power: 4, cost: { stone: 100 }, needs: { stone: 2000, brick: 200, bronze: 40, iron: 40 }, melts: ['iron'], speed: 8, capIn: 8000, capOut: 8000, note: '水車の力で風を送り、炉8台分の速さで鉄を作る' },
+  blaston: { name: '大きな製鉄炉', kind: 'smelt', w: 3, h: 3, hide: true, power: 4, cost: { stone: 100 }, needs: { stone: 2000, brick: 200, bronze: 40, iron: 40 }, melts: ['iron', 'ironc'], speed: 8, capIn: 8000, capOut: 8000, note: '水車の力で風を送り、炉8台分の速さで鉄を作る' },
+  // ---- 石炭と蒸気 ----
+  pump: { name: '蒸気ポンプ', kind: 'steam', w: 2, h: 2, on: 'ore', time: 600, capIn: 100, cost: { iron: 16, part: 4, brick: 30 }, note: '岩場に置き、石炭で動く。まわりの地下の水をくみ上げ、蒸気機関3台分の水を送る' },
+  engine: { name: '蒸気機関', kind: 'steam', w: 3, h: 2, power: 16, time: 200, capIn: 100, cost: { iron: 24, part: 8, copper: 8, brick: 30 }, up: [{ cost: { iron: 60, part: 20, copper: 20 }, set: { power: 32, capIn: 400 }, note: '機械32台分の力' }, { cost: { iron: 200, part: 60, copper: 50 }, set: { power: 64, capIn: 1000 }, note: '機械64台分の力' }],
+    note: '川がなくても、石炭と水で機械16台分の力を出す。木の軸で機械につなぐ' },
+  pipe: { name: 'パイプ', kind: 'pipe', w: 1, h: 1, walk: true, cost: { pipe: 1 }, note: 'ポンプの水を蒸気機関に届ける。なぞって引く' },
+  deep: { name: '採掘機', kind: 'maker', w: 3, h: 3, on: 'ore', deep: true, power: 6, time: 4, capOut: 100, cost: { iron: 30, part: 12, plank: 20 }, up: [{ cost: { iron: 80, part: 30, stone: 500 }, set: { time: 2, capOut: 400 }, note: '掘る速さが2倍' }, { cost: { iron: 240, part: 80, stone: 2000 }, set: { time: 1, capOut: 1600 }, note: '掘る速さが4倍' }],
+    note: '動いているポンプの近くの岩場に置く。鉱石ほり機の7倍の速さで、深い所から掘る' },
+  station: { name: '駅', kind: 'station', w: 2, h: 2, cost: { iron: 8, part: 2, plank: 16 }, cap: 200, speed: 6, batch: 4, capIn: 2000, capOut: 2000, up: [{ cost: { iron: 40, part: 12, plank: 40 }, set: { cap: 600, speed: 10, batch: 10, capIn: 6000, capOut: 6000 }, note: '1回に600個、速さは約2倍' }, { cost: { iron: 160, part: 40, plank: 120 }, set: { cap: 2000, speed: 16, batch: 24, capIn: 20000, capOut: 20000 }, note: '1回に2,000個、速さは約3倍' }],
+    note: '線路でつなぐと、機関車が積む駅から降ろす駅へ運ぶ' },
+  rail: { name: '線路', kind: 'rail', w: 1, h: 1, walk: true, cost: { iron: 1, plank: 1 }, note: '駅と駅をつなぐ。川の上にも引ける。なぞって引く' },
+  works: { name: '蒸気の工場', kind: 'site', w: 4, h: 4, cost: { stone: 200 }, needs: { stone: 3000, brick: 200, iron: 100, pipe: 40, part: 40 }, into: 'workson', note: '材料をみんなで運び込んで完成させる。部品とパイプを自動で作る' },
+  workson: { name: '蒸気の工場', kind: 'smelt', w: 4, h: 4, hide: true, power: 12, cost: { stone: 200 }, needs: { stone: 3000, brick: 200, iron: 100, pipe: 40, part: 40 }, melts: ['part', 'pipe'], speed: 8, capIn: 8000, capOut: 8000, note: '蒸気の力で、部品とパイプを作り続ける' },
 } as Record<string, BuildDef>);
 // レベルごとの数字を先に作っておく
 const EFF: Record<string, BuildDef[]> = {};
 for (const [k, d] of Object.entries(BUILDS)) { EFF[k] = [d]; for (const u of d.up || []) EFF[k].push({ ...EFF[k][EFF[k].length - 1], ...u.set }); }
 export const defOf = (m: { b: string; lv?: number }): BuildDef => EFF[m.b][(m.lv || 1) - 1] || EFF[m.b][EFF[m.b].length - 1];
-export const LINE = new Set(['shaft', 'belt', 'bridge']); // なぞって引く物
+export const LINE = new Set(['shaft', 'belt', 'bridge', 'pipe', 'rail']); // なぞって引く物
 
 export type Mark = { obj: number } | { terr: number } | { build: string };
 export interface Goal {
@@ -161,4 +184,11 @@ export const GOALS: Goal[] = [
   { id: 'logger', problem: '木炭を焼く丸太が、いくらあっても足りない。', todo: '水車のこぎりを置き、丸太を20本切る', hint: '木が多い森の中で、水車の力が届く所に置きます。', count: { s: 'auto.log', n: 20 }, build: 'logger', unlock: ['logger'], got: '木も機械が切ってくれるようになった' },
   { id: 'iron', problem: 'すずは少ししか取れず、青銅をたくさん作れない。', todo: '炉をレベル2に強化し、鉄を10個作る', hint: '赤い岩場の鉄鉱石は、強い炉でだけとけます。炉を触って強化し、「鉄」を選びます。', count: { s: 'got.iron', n: 10 }, got: '鉄を手に入れた！' },
   { id: 'blast', problem: '小さな炉では、鉄が少しずつしかできない。', todo: '大きな製鉄炉を完成させる', hint: '土台を置き、材料を運び込みます。機械を強化しながら集めましょう。', count: { s: 'done.blast', n: 1 }, build: 'blast', unlock: ['blast'], got: '大きな製鉄炉に火が入った！' },
+  { id: 'coal', problem: '製鉄炉が木炭をどんどん食べて、森の木が追いつかない。', todo: '黒い岩から、石炭を20個集める', hint: '「地図」に、黒い岩場が出ています。石炭は、大きな製鉄炉で木炭のかわりに使えます。', count: { s: 'got.coal', n: 20 }, mark: { obj: 9 }, got: '木よりずっと長く燃える石を見つけた' },
+  { id: 'part', problem: '木の歯車は、強い力をかけると割れてしまう。', todo: '機械の部品を10個作る', hint: '鉄と青銅から作ります。このあとの機械は、どれもこの部品で動きます。', count: { s: 'got.part', n: 10 }, make: 'part', unlock: ['part'], got: '金属の部品を作れるようになった' },
+  { id: 'pump', problem: '地面の下には、まだたくさんの石炭がある。でも、掘ると水がわいてくる。', todo: '黒い岩場に蒸気ポンプを置き、石炭を入れて動かす', hint: '石炭で湯をわかし、蒸気の力で地下の水をくみ上げます。', count: { s: 'auto.water', n: 100 }, build: 'pump', unlock: ['pump'], got: '地下の水をくみ出せるようになった' },
+  { id: 'engine', problem: '川から遠い岩場には、水車の力が届かない。', todo: 'ポンプの近くに蒸気機関を置き、水と石炭を届けて動かす', hint: 'ポンプにくっつけると、水が届き、石炭も分け合います。離れている時は、パイプでつなぎます。', count: { s: 'auto.steam', n: 100 }, build: 'engine', unlock: ['engine', 'pipe'], got: 'どこでも使える力を手に入れた！' },
+  { id: 'deep', problem: '鉱石ほり機では、浅い所しか掘れない。', todo: '採掘機を置き、深い所から100個掘る', hint: '蒸気機関から木の軸でつなぎます。石炭の岩場でポンプや蒸気機関にくっつけると、掘った石炭がそのまま入ります。', count: { s: 'auto.deep', n: 100 }, build: 'deep', unlock: ['deep'], got: '深い所から、どんどん掘れるようになった' },
+  { id: 'rail', problem: '石炭は山ほど掘れるのに、工場まで運ぶのが間に合わない。', todo: '駅を2つ置いて線路でつなぎ、100個運ぶ', hint: '1つ目が積む駅、2つ目が降ろす駅です。線路がつながると、機関車が走り出します。', count: { s: 'rail.moved', n: 100 }, build: 'station', unlock: ['station', 'rail'], got: '機関車が走り出した！' },
+  { id: 'works', problem: '部品もパイプも、手で作っていては追いつかない。', todo: '蒸気の工場を完成させる', hint: '土台を置き、材料を運び込みます。採掘機と製鉄炉を鉄道でつなぐと、早く集まります。', count: { s: 'done.works', n: 1 }, build: 'works', unlock: ['works'], got: '蒸気の工場が動き始めた！' },
 ];

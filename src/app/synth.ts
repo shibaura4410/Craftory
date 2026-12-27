@@ -44,6 +44,8 @@ export const LOOP: Record<string, () => F> = {
   crusher: () => { const o = len(2); for (let i = 0; i < 4; i++) { mix(o, tone(.2, t => 95 * (1 + Math.exp(-t * 50)), .001, .05), i * .5, .9, true); mix(o, stone(700 + i * 60, 40 + i), i * .5, .3, true); } return fit(o, .6, true); },
   saw: () => { const o = len(2); for (let i = 0; i < 2; i++) { const h = hiss(.9, 50 + i, .25, .3); for (let j = 0; j < h.length; j++) h[j] *= .6 + .4 * Math.sin((j / RATE) * TAU * 38); mix(o, high(low(h, 3200), 500), i, .8, true); } return fit(o, .4, true); },
   fire: () => { const n = noise(60), x = len(5); for (let i = 0; i < x.length; i++) x[i] = n(); const a = low(x, 260), r = noise(61); for (let i = 0; i < 46; i++) mix(a, high(hiss(.03, 70 + i, .001, .004 + .004 * Math.abs(r())), 1400), Math.abs(r()) * 4.9, .22 + .3 * Math.abs(r())); return fit(ring(a, .6), .5, true); },
+  steam: () => { const o = len(2); for (let i = 0; i < 4; i++) { mix(o, high(low(hiss(.36, 120 + i, .02, .09), 2400), 300), i * .5, i % 2 ? .6 : .9, true); mix(o, tone(.24, () => 72, .01, .07, [1, .4]), i * .5 + .04, .55, true); } return fit(o, .5, true); },
+  train: () => { const o = len(1.6); for (let i = 0; i < 4; i++) { mix(o, low(hiss(.26, 140 + i, .01, .06), 1700), i * .4, i % 2 ? .55 : .9, true); for (const d of [0, .09]) mix(o, stone(520, 150 + i), i * .4 + .18 + d, .22, true); } return fit(o, .5, true); },
   bellows: () => { const o = len(2.4); mix(o, low(hiss(1.1, 90, .45, .25), 800), 0, 1, true); mix(o, high(low(hiss(.9, 91, .35, .2), 1800), 500), 1.2, .5, true); return fit(o, .45, true); },
 };
 

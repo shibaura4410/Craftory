@@ -1,0 +1,31 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="robots" content="noindex"><title>自動で遊んで、途中の画面を見る（開発用）</title>
+<style>body{margin:0;background:#222;color:#eee;font:14px system-ui;display:flex;gap:16px}iframe{border:0;background:#000}#side{padding:12px;width:180px}button{display:block;margin:4px 0;width:100%;min-height:34px}pre{white-space:pre-wrap;font-size:12px}</style>
+<div id="side"></div><script>document.write(`<script src="../test/ui-play.js?t=${Date.now()}"><\/script>`)</script><script>
+// ?to=belt で、その目標が始まる所まで早送りで遊ぶ。本物のブラウザの部品と、本物の指の操作の知らせを使う
+const q = new URLSearchParams(location.search), side = document.getElementById('side'), f = document.createElement('iframe'), out = document.createElement('pre');
+f.style.cssText = `width:${q.get('w') || 390}px;height:${q.get('h') || 844}px`; f.src = '../?debug=1&as=p' + Date.now().toString(36); document.body.prepend(f); out.id = 'out'; side.append(out);
+f.onload = () => {
+  const W = f.contentWindow, D = f.contentDocument, app = W.app, raf = W.requestAnimationFrame.bind(W), st = W.setTimeout.bind(W); let t = W.performance.now(), timers = [];
+  W.Element.prototype.all = function (g) { return [...this.querySelectorAll('*')].filter(g); }; Object.defineProperty(W.Element.prototype, 'shown', { get() { return this.getClientRects().length > 0; } });
+  const auto = on => { W.requestAnimationFrame = on ? () => 0 : raf; W.setTimeout = on ? (g, ms) => { timers.push([t + (ms || 0), g]); return 0; } : st; if (!on) { app.last = W.performance.now(); raf(n => app.frame(n)); timers.forEach(z => st(z[1], 0)); timers = []; } else t = app.last; };
+  const x = { app, body: D.body, id: i => D.getElementById(i), run(sec) { for (let s = 0; s < sec; s += 1 / 30) { t += 1000 / 30; const due = timers.filter(z => z[0] <= t); timers = timers.filter(z => z[0] > t); due.forEach(z => z[1]()); app.frame(t); } },
+    pt(k, X, Y, id = 1) { app.canvas.dispatchEvent(new W.PointerEvent(k, { pointerId: id, clientX: X, clientY: Y, bubbles: true, cancelable: true, isPrimary: id === 1, pointerType: 'touch' })); }, tap(X, Y) { x.pt('pointerdown', X, Y); x.run(.06); x.pt('pointerup', X, Y); },
+    scr(a, b) { const v = app.v, S = 16 * v.k; return [((a - v.cx) * S + v.w / 2) / v.dpr, ((b - v.cy) * S + v.h / 2) / v.dpr]; }, press(s) { const b = D.body.all(e => e.tagName === 'button' && e.shown && e.textContent.startsWith(s))[0]; if (!b) throw new Error('ボタンがない ' + s); if (b.disabled) throw new Error('押せない ' + s); b.click(); } };
+  const tag = W.Element.prototype.all; W.Element.prototype.all = function (g) { return tag.call(this, e => g(new Proxy(e, { get: (o, k) => (k === 'tagName' ? o.tagName.toLowerCase() : typeof o[k] === 'function' ? o[k].bind(o) : o[k]) }))); };
+  W.x = x; let p, draw = app.r.draw.bind(app.r);
+  const go = to => { out.textContent = '遊んでいます'; st(() => { auto(true); try { p && p.live(false); if (!p) { x.id('goal') && D.body.querySelector('.cover button')?.click(); p = player(x); } p.play(to); out.textContent = 'ok ' + (to || '最後まで') + '\n' + p.log.join('\n'); } catch (e) { out.textContent = 'だめ ' + e.message + '\n' + p.log.join('\n'); } p && p.live(true); auto(false); }, 50); };
+  for (const g of [...app.data.GOALS.map(g => g.id), '']) { const b = document.createElement('button'); b.textContent = g || '最後まで'; b.onclick = () => go(g); side.append(b); }
+  const add = (t, g) => { const b = document.createElement('button'); b.textContent = t; b.onclick = g; side.prepend(b); };
+  for (const b of ['store', 'crusher', 'wheel', 'kiln', 'pit', 'furnace', 'bellows', 'miner', 'logger', 'blast', 'blaston', 'pump', 'engine', 'deep', 'station', 'works', 'workson']) add('開く ' + b, () => { const m = app.sim.w.m.find(m => m.b === b); m && app.openMachine(m.id); });
+  // 本物の音の部品で、鳴っている大きさを測る
+  add('音を測る', () => { const s = app.snd, c = s.ctx; if (!c) { out.textContent = '音はまだ始まっていない'; return; } const o = {}; for (const k of ['se', 'env', 'bgm']) { const a = c.createAnalyser(); a.fftSize = 32768; s.bus[k].connect(a); o[k] = a; } st(() => { const lv = Object.entries(o).map(([k, a]) => { const b = new Float32Array(32768); a.getFloatTimeDomainData(b); let e = 0, p = 0; for (const v of b) { e += v * v; p = Math.max(p, Math.abs(v)); } return `${k} 平均${Math.sqrt(e / b.length).toFixed(3)} 最大${p.toFixed(2)}`; }); out.textContent = `状態 ${c.state} 時計${c.currentTime.toFixed(1)}\n${lv.join('\n')}\n近くの音 ${JSON.stringify(s.want)}`; }, 2500); });
+  add('降ろす駅', () => { const m = app.sim.w.m.find(m => m.r === 'drop'); m && app.openMachine(m.id); });
+  for (const b of ['deep', 'rail', 'workson']) add('見る ' + b, () => { const m = app.sim.w.m.filter(m => m.b === b).pop(); if (m) { app.closeSheet(); app.w.stop(); app.w.x = m.x + 1; app.w.y = m.y + 4.5; app.w.unstick(); } });
+  add('地図', () => app.openMap()); add('設定', () => app.openSheet('menu')); add('閉じる', () => { app.closeMap(); app.closeSheet(); });
+  let n = 0; add('友だちの発言のまね', () => { const l = { id: 'dev' + ++n, by: 'dev', name: 'おれ', s: ['石を500個ためたから、石割り機を強化していい？', 'いいよ', '倉庫はレベル3まで上げたいね。レンガがあと30個くらい足りないから、粘土を集めてくる。戻ったら水車も増やそう'][n % 3], at: Date.now() }; app.party && (app.party.chat.put(l), app.heard(l, false)); });
+  // 本物のキーボードは出せないので、見える高さだけを変えて確かめる
+  const kb = { height: 844, offsetTop: 0, addEventListener() {} }; add('キーボードのまね', () => { Object.defineProperty(W, 'visualViewport', { configurable: true, value: kb }); const on = kb.height !== W.innerHeight - 336; kb.height = on ? W.innerHeight - 336 : W.innerHeight; if (on) { const i = D.getElementById('words'); W.focus(); i && i.focus(); f.style.clipPath = 'inset(0 0 336px 0)'; } else f.style.clipPath = ''; app.fit(); });
+  const fps = document.createElement('button'); fps.textContent = '速さを測る'; fps.onclick = () => { let n = 0, a = 0; const t0 = W.performance.now(); app.r.draw = s => { const z = W.performance.now(); draw(s); a += W.performance.now() - z; n++; }; st(() => { app.r.draw = draw; out.textContent = `毎秒${(n / ((W.performance.now() - t0) / 1000)).toFixed(0)}コマ、1コマの絵 ${(a / n).toFixed(2)}ミリ秒`; }, 3000); }; side.append(fps);
+  if (q.has('to')) go(q.get('to'));
+};
+</script></html>

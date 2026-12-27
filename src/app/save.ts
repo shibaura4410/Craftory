@@ -15,10 +15,11 @@ export interface Store {
   list(id: string): Promise<SaveInfo[]>;
 }
 const BACKUPS = 10, BACKUP_MS = 5 * 60 * 1000;
-// 地図を広げた版から、置き場所を分けた。前の版のセーブは書きかえずに残し、読む時に移しかえる。'o:' が付く控えは前の版の物
-const OLDS = 'o:';
+// 世界に新しい種類の物が増えた時は、置き場所を分ける。前の版のセーブは書きかえずに残し、読む時に移しかえる。
+// 控えの名前の '2:' は2つ目の置き場所、'1:' は最初の置き場所を表す
+const NOW = '3.', OLDS: [string, string][] = [['2:', '2.'], ['1:', '']];
 export class LocalStore implements Store {
-  private k(id: string, slot: string) { return slot.startsWith(OLDS) ? `${NS}.w.${id}.${slot.slice(2)}` : `${NS}.w.${id}.2.${slot}`; }
+  private k(id: string, slot: string) { const o = OLDS.find(q => slot.startsWith(q[0])); return `${NS}.w.${id}.${o ? o[1] + slot.slice(2) : NOW + slot}`; }
   // 画面を閉じる瞬間にも間に合うように、待たずに書く
   saveNow(f: SaveFile): boolean {
     const s = JSON.stringify(f), k = this.k(f.id, 'cur');
@@ -32,16 +33,16 @@ export class LocalStore implements Store {
     try { localStorage.setItem(this.k(f.id, slot), JSON.stringify(f)); localStorage.setItem(this.k(f.id, 'list'), JSON.stringify([{ slot, at: f.at, play: f.world.play, goal: f.world.goal }, ...idx.filter(i => i.slot !== slot)].slice(0, BACKUPS))); } catch { /* 控えが書けなくても、最新は残っている */ }
   }
   // 端末の空きが足りない時は、ほかの世界の古い控えから消す。最新のセーブは消さない
-  private prune(keep: string) { for (const w of prefs.worlds()) { for (const i of this.index(w.id, OLDS).slice(w.id === keep ? 1 : 0)) try { localStorage.removeItem(this.k(w.id, i.slot)); } catch { /* なし */ } const l = this.index(w.id), n = w.id === keep ? 2 : 0; for (const i of l.slice(n)) try { localStorage.removeItem(this.k(w.id, i.slot)); } catch { /* なし */ } try { localStorage.setItem(this.k(w.id, 'list'), JSON.stringify(l.slice(0, n))); } catch { /* なし */ } } }
+  private prune(keep: string) { for (const w of prefs.worlds()) { for (const o of [...OLDS].reverse()) for (const i of this.index(w.id, o[0]).slice(w.id === keep ? 1 : 0)) try { localStorage.removeItem(this.k(w.id, i.slot)); } catch { /* なし */ } const l = this.index(w.id), n = w.id === keep ? 2 : 0; for (const i of l.slice(n)) try { localStorage.removeItem(this.k(w.id, i.slot)); } catch { /* なし */ } try { localStorage.setItem(this.k(w.id, 'list'), JSON.stringify(l.slice(0, n))); } catch { /* なし */ } } }
   // 前の版の画面でもっと遊んでいた時は、そちらの続きから始める
-  loadNow(id: string, slot = 'cur'): SaveFile | null { const f = this.read(id, slot); if (slot !== 'cur') return f; const o = this.read(id, OLDS + 'cur'); return !f ? o : o && o.world.play > f.world.play ? o : f; }
+  loadNow(id: string, slot = 'cur'): SaveFile | null { let f = this.read(id, slot); if (slot === 'cur') for (const q of OLDS) { const o = this.read(id, q[0] + slot); if (o && (!f || o.world.play > f.world.play)) f = o; } return f; }
   private read(id: string, slot: string): SaveFile | null {
     try { const f = JSON.parse(localStorage.getItem(this.k(id, slot)) || 'null'); return f && f.v === 1 && f.world && Array.isArray(f.world.m) ? (migrate(f.world), f) : null; } catch { return null; }
   }
   async load(id: string, slot?: string) { return this.loadNow(id, slot) || (slot ? null : this.newest(id)); }
   async save(f: SaveFile) { return this.saveNow(f); }
   async list(id: string): Promise<SaveInfo[]> { return this.all(id); }
-  private all(id: string) { return [...this.index(id), ...this.index(id, OLDS).filter(i => { try { return localStorage.getItem(this.k(id, i.slot)) !== null; } catch { return false; } })]; }
+  private all(id: string) { return [...this.index(id), ...OLDS.flatMap(o => this.index(id, o[0])).filter(i => { try { return localStorage.getItem(this.k(id, i.slot)) !== null; } catch { return false; } })]; }
   private newest(id: string) { for (const i of this.all(id)) { const f = this.loadNow(id, i.slot); if (f) return f; } return null; }
 }
 const get = (k: string) => { try { return localStorage.getItem(`${NS}.${k}`); } catch { return null; } };

@@ -14,10 +14,10 @@ export function clean(c: unknown, p: string): Cmd | null {
     case 'remove': return Array.isArray(o.ids) && o.ids.length <= 500 && o.ids.every(v => int(v, 0)) ? { k: 'remove', p, ids: o.ids as number[] } : null;
     case 'up': return int(o.id, 0) && int(o.lv, 2, 9) ? { k: 'up', p, id: o.id as number, lv: o.lv as number } : null;
     case 'pump': return int(o.id, 0) ? { k: 'pump', p, id: o.id as number } : null;
-    case 'set': return int(o.id, 0) && own(MELTS, o.r) ? { k: 'set', p, id: o.id as number, r: o.r as string } : null;
+    case 'set': return int(o.id, 0) && (own(MELTS, o.r) || o.r === 'load' || o.r === 'drop') ? { k: 'set', p, id: o.id as number, r: o.r as string } : null;
     case 'put': case 'take': return own(ITEMS, o.item) && int(o.id, 0) && int(o.n, 1) ? { k: o.k, p, id: o.id as number, item: o.item as never, n: o.n as number } : null;
     case 'join': return typeof o.name === 'string' ? { k: 'join', p, name: o.name.slice(0, 8) } : null;
   }
   return null;
 }
-export const okWorld = (w: unknown): boolean => { const o = w as Record<string, unknown>; return !!o && o.v === 2 && typeof o.seed === 'number' && typeof o.tick === 'number' && Array.isArray(o.m) && o.m.every((m: { b?: unknown; lv?: unknown; r?: unknown }) => m && own(BUILDS, m.b) && (m.lv === undefined || int(m.lv, 1, 9)) && (BUILDS[m.b as string].kind !== 'smelt' || own(MELTS, m.r))) && !!o.players && !!o.objs && !!o.stats; };
+export const okWorld = (w: unknown): boolean => { const o = w as Record<string, unknown>; return !!o && o.v === 2 && typeof o.seed === 'number' && typeof o.tick === 'number' && Array.isArray(o.m) && o.m.every((m: { b?: unknown; lv?: unknown; r?: unknown }) => m && own(BUILDS, m.b) && (m.lv === undefined || int(m.lv, 1, 9)) && (BUILDS[m.b as string].kind !== 'smelt' || own(MELTS, m.r)) && (m.b !== 'station' || m.r === 'load' || m.r === 'drop')) && !!o.players && !!o.objs && !!o.stats; };
