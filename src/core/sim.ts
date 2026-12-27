@@ -1,6 +1,6 @@
 // 世界の計算。画面にも通信にも触らない。同じ世界に同じ操作を同じ順で入れると、必ず同じ結果になる
-import { BAG, BAG_BASKET, BAKE, BUILDS, BuildDef, Cost, defOf, FUEL, GOALS, Item, ITEMS, ITEM_IDS, OBJS, RECIPES, T, Tool, TOOLS } from './data';
-import { at, GameMap, H, inMap, makeMap, SPAWN, W } from './map';
+import { AIR_MAX, AIR_PUMP, BAG, BAG_BASKET, BAG_CART, BAKE, BUILDS, BuildDef, Cost, defOf, FUEL, GOALS, Item, ITEMS, ITEM_IDS, MELTS, O, OBJS, ORE, RECIPES, T, Tool, TOOLS } from './data';
+import { at, GameMap, H, inMap, makeMap, OFF, OLD, SPAWN, W } from './map';
 
 export type Bag = Partial<Record<Item, number>>;
 export interface Player { name: string; bag: Bag; tools: Partial<Record<Tool, number>>; x: number; y: number; hit: number }
@@ -9,10 +9,11 @@ export interface Machine {
   in?: Bag; out?: Bag; fuel?: number; p?: number; rr?: number; // 中身、燃料、進み具合、次に出す向き
   it?: Item | ''; f?: number;                                 // ベルトの上の荷物と、来た向き
   lv?: number; n?: number;                                    // レベル(なければ1)、今焼いている数
+  r?: string; air?: number; o?: Item;                         // 炉でとかす物、残っている風、ほり機が掘る物
   done?: number;                                              // 大きな建物が完成したか
 }
 export interface World {
-  v: 1; seed: number; tick: number; play: number; next: number; goal: number;
+  v: 2; seed: number; tick: number; play: number; next: number; goal: number;
   stats: Record<string, number>; players: Record<string, Player>;
   objs: Record<string, [number, number]>; // 場所ごとの [叩いた回数, また生える時刻]。時刻 -1 は建物でなくなった
   m: Machine[];
@@ -22,6 +23,7 @@ export type Cmd =
   | { k: 'hit'; p: string; i: number } | { k: 'craft'; p: string; r: string; n: number }
   | { k: 'build'; p: string; b: string; x: number; y: number } | { k: 'line'; p: string; b: string; t: [number, number, number][] }
   | { k: 'remove'; p: string; ids: number[] } | { k: 'up'; p: string; id: number; lv: number }
+  | { k: 'pump'; p: string; id: number } | { k: 'set'; p: string; id: number; r: string }
   | { k: 'put'; p: string; id: number; item: Item; n: number } | { k: 'take'; p: string; id: number; item: Item; n: number };
 export type Ev =
   | { k: 'got'; p: string; item: Item; n: number; i: number } | { k: 'hit'; p: string; i: number } | { k: 'no'; p: string; msg: string; full?: boolean }
@@ -34,8 +36,18 @@ export const total = (b?: Bag) => { let n = 0; if (b) for (const k of ITEM_IDS) 
 export const costList = (c: Cost) => ITEM_IDS.filter(k => c[k]).map(k => [k, c[k]!] as [Item, number]);
 
 export function newWorld(seed: number): World {
-  return { v: 1, seed, tick: 0, play: 0, next: 1, goal: 0, stats: {}, players: {}, objs: {}, m: [] };
+  return { v: 2, seed, tick: 0, play: 0, next: 1, goal: 0, stats: {}, players: {}, objs: {}, m: [] };
 }
+
+// 前の版(地図が64×64)のセーブを、広い地図の真ん中へ移す
+export function migrate(w: World): World {
+  if ((w as { v: number }).v !== 1) return w;
+  for (const m of w.m) { m.x += OFF; m.y += OFF; } for (const p of Object.values(w.players)) { p.x += OFF * 100; p.y += OFF * 100; }
+  const objs: World['objs'] = {}; for (const [k, v] of Object.entries(w.objs)) { const i = +k; objs[at((i % OLD) + OFF, Math.floor(i / OLD) + OFF)] = v; }
+  w.objs = objs; w.v = 2; return w;
+}
+export const itemOf = (m: Machine): Item => m.o || BUILDS[m.b].item!; // ほり機などが作る物
+export const drains = (d: BuildDef) => d.kind === 'maker' || d.kind === 'bellows' || (d.kind === 'smelt' && !!d.power); // 力を使う機械
 
 export class Sim {
   map: GameMap; grid = new Int32Array(W * H); byId = new Map<number, Machine>(); events: Ev[] = [];
@@ -79,7 +91,7 @@ export class Sim {
   }
 
   // ---- 力の計算 ----
-  isPower(m: Machine) { const k = BUILDS[m.b].kind; return k === 'source' || k === 'shaft' || k === 'maker' || (k === 'site' && !!m.done); }
+  isPower(m: Machine) { const k = BUILDS[m.b].kind; return k === 'source' || k === 'shaft' || drains(BUILDS[m.b]) || (k === 'site' && !!m.done); }
   power() {
     this.net.clear(); this.netInfo.clear(); const seen = new Set<number>();
     for (const s of this.w.m) {
@@ -90,14 +102,14 @@ export class Sim {
         for (const [x, y] of this.around(m)) { const n = this.machineAt(x, y); if (n && !seen.has(n.id) && this.isPower(n)) { seen.add(n.id); q.push(n); } }
       }
       let have = 0, use = 0;
-      for (const m of group) { const d = defOf(m); if (d.kind === 'maker') use += d.power!; else if (d.kind === 'source' || d.kind === 'site') have += d.power!; }
+      for (const m of group) { const d = defOf(m); if (drains(d)) use += d.power!; else if (d.kind === 'source' || d.kind === 'site') have += d.power!; }
       const rate = !have ? 0 : !use ? 100 : Math.min(100, Math.floor((have * 100) / use));
       for (const m of group) { this.net.set(m.id, rate); this.netInfo.set(m.id, { have, use }); }
     }
   }
 
   // ---- 材料 ----
-  cap(p: Player) { return p.tools.basket ? BAG_BASKET : BAG; }
+  cap(p: Player) { return p.tools.cart ? BAG_CART : p.tools.basket ? BAG_BASKET : BAG; }
   have(p: Player, i: Item) { let n = p.bag[i] || 0; for (const m of this.w.m) if (m.b === 'store') n += m.in![i] || 0; return n; }
   can(p: Player, c: Cost) { return costList(c).every(([i, n]) => this.have(p, i) >= n); }
   pay(p: Player, i: Item, n: number) {
@@ -120,24 +132,34 @@ export class Sim {
       else if (t === T.water || t === T.shallow) return '水の上には置けません';
       if (d.on === 'rock' && t !== T.rock) return '灰色の岩場に置きます';
       if (d.on === 'clay' && t !== T.clay) return '赤茶色の粘土の上に置きます';
-      const o = this.objAt(i); if (o && OBJS[o].tool === 'axe') return '先に木を切ってください';
+      if (d.on === 'ore' && !ORE[t]) return '銅、すず、鉄の岩場に置きます'; if (d.on === 'ore' && t !== this.map.terr[at(x, y)]) return '1種類の岩場の上だけに置きます';
+      const o = this.objAt(i); if (o && OBJS[o].tool === 'axe' && d.on !== 'wood') return '先に木を切ってください';
     }
+    if (d.on === 'wood' && this.trees(x, y, d) < 8) return '木が多い森の中に置きます';
     if (d.on === 'water' && d.kind !== 'bridge') {
       const land = this.around({ id: 0, b, x, y, d: 0 }).some(([xx, yy]) => { const t = this.map.terr[at(xx, yy)]; return t !== T.water && t !== T.shallow; });
       if (!land) return '川岸につくように置きます';
     }
     return '';
   }
+  // まわりに生えている木の数。切ったばかりの木も数える
+  trees(x: number, y: number, d: BuildDef) { let n = 0; for (let yy = y - 3; yy < y + d.h + 3; yy++) for (let xx = x - 3; xx < x + d.w + 3; xx++) if (inMap(xx, yy) && this.map.obj[at(xx, yy)] === O.tree && this.w.objs[at(xx, yy)]?.[1] !== -1) n++; return n; }
   place(b: string, x: number, y: number, d: number): Machine {
     const def = BUILDS[b], m: Machine = { id: this.w.next++, b, x, y, d };
     if (def.kind === 'burner') Object.assign(m, { in: {}, out: {}, fuel: 0, p: 0, rr: 0 });
     if (def.kind === 'store') m.in = {};
-    if (def.kind === 'maker') Object.assign(m, { out: {}, p: 0, rr: 0 });
+    if (def.kind === 'maker') Object.assign(m, { out: {}, p: 0, rr: 0 }); if (def.on === 'ore') m.o = ORE[this.map.terr[at(x, y)]];
+    if (def.kind === 'smelt') this.fire(m); if (def.kind === 'bellows') m.p = 0;
     if (def.kind === 'belt') Object.assign(m, { it: '', p: 0, f: (d + 2) % 4 });
     if (def.kind === 'site') Object.assign(m, { in: {}, done: 0 });
     this.cells(m, i => { if (this.map.obj[i]) this.w.objs[i] = [0, -1]; });
     this.w.m.push(m); this.stat('built.' + b); return m;
   }
+
+  // 炉の中身を用意する
+  fire(m: Machine) { Object.assign(m, { in: {}, out: {}, p: 0, rr: 0, air: 0, r: BUILDS[m.b].melts![0] }); }
+  // 材料を返す。持てる分は持ち物へ、残りは倉庫へ。どちらにも入らない分は、あふれても持ち物に残す
+  giveBack(p: Player, back: Bag) { for (const [i, k] of costList(back)) { let left = k; const a = Math.min(left, Math.max(0, this.cap(p) - (p.bag[i] || 0))); add(p.bag, i, a); left -= a; for (const m of this.w.m) { if (!left) break; if (m.b !== 'store') continue; const t = Math.min(left, Math.max(0, this.room(m, i))); if (t) { add(m.in!, i, t); left -= t; } } if (left) add(p.bag, i, left); } }
 
   // ---- 操作 ----
   apply(c: Cmd) {
@@ -167,7 +189,7 @@ export class Sim {
         return;
       }
       case 'build': {
-        const d = BUILDS[c.b]; if (!d || !this.unlocked(c.b) || d.kind === 'belt' || d.kind === 'shaft') return;
+        const d = BUILDS[c.b]; if (!d || d.hide || !this.unlocked(c.b) || d.kind === 'belt' || d.kind === 'shaft') return;
         const why = this.blocked(c.b, c.x, c.y); if (why) return no(why === 'ほかの物と重なっています' ? '先に置かれました' : why);
         if (!this.can(p, d.cost)) return no(this.missing(p, d.cost));
         for (const [i, k] of costList(d.cost)) this.pay(p, i, k);
@@ -195,8 +217,7 @@ export class Sim {
           w.m.splice(w.m.indexOf(m), 1); this.byId.delete(id);
           this.cells(m, i => { if (w.objs[i] && w.objs[i][1] === -1) w.objs[i] = [0, w.tick + 600]; });
         }
-        // 持てる分は持ち物へ、残りは倉庫へ。どちらにも入らない分は、あふれても持ち物に残す
-        for (const [i, k] of costList(back)) { let left = k; const a = Math.min(left, Math.max(0, this.cap(p) - (p.bag[i] || 0))); add(p.bag, i, a); left -= a; for (const m of w.m) { if (!left) break; if (m.b !== 'store') continue; const t = Math.min(left, Math.max(0, this.room(m, i))); if (t) { add(m.in!, i, t); left -= t; } } if (left) add(p.bag, i, left); }
+        this.giveBack(p, back);
         if (n) { this.reindex(); this.events.push({ k: 'removed', p: c.p }); } return;
       }
       case 'up': {
@@ -204,6 +225,11 @@ export class Sim {
         if (!this.can(p, u.cost)) return no(this.missing(p, u.cost)); for (const [i, k] of costList(u.cost)) this.pay(p, i, k);
         for (const q of u.all) q.lv = u.lv; this.stat('up.any'); this.stat('up.' + m.b); if (u.lv === 3 && m.b !== 'belt') this.stat('up.lv3');
         this.power(); this.rev++; this.events.push({ k: 'up', p: c.p, b: m.b, id: m.id, lv: u.lv, n: u.all.length }); return;
+      }
+      case 'pump': { const m = this.byId.get(c.id); if (!m || m.air === undefined || BUILDS[m.b].power) return; m.air = Math.min(AIR_MAX, m.air + AIR_PUMP); this.stat('pump'); return; }
+      case 'set': {
+        const m = this.byId.get(c.id), d = m && BUILDS[m.b]; if (!m || !d!.melts?.includes(c.r) || m.r === c.r) return; if ((MELTS[c.r].lv || 1) > (m.lv || 1)) return no(`炉をレベル${MELTS[c.r].lv}に強化すると、${MELTS[c.r].name}をとかせます`);
+        m.r = c.r; m.p = 0; const back: Bag = {}; for (const [i, k] of costList(m.in!)) if (!MELTS[c.r].cost[i]) { add(back, i, k); add(m.in!, i, -k); } this.giveBack(p, back); return;
       }
       case 'put': {
         const m = this.byId.get(c.id); if (!m || !ITEMS[c.item]) return no('もうありません');
@@ -238,7 +264,7 @@ export class Sim {
     if ((p.bag[first] || 0) >= this.cap(p)) return no(`${ITEMS[first].name}はもう持てません`, true);
     p.hit = w.tick;
     const s = w.objs[i] && w.objs[i][1] === 0 ? w.objs[i] : [0, 0] as [number, number]; s[0]++;
-    if (s[0] >= d.hits) { w.objs[i] = [0, w.tick + d.regrow]; give(d.give, d.tool === 'hammer'); }
+    if (s[0] >= d.hits || (p.tools.pick && d.tool && d.tool !== 'axe')) { w.objs[i] = [0, w.tick + d.regrow]; give(d.give, !!d.tool && d.tool !== 'axe'); }
     else { w.objs[i] = s; this.events.push({ k: 'hit', p: c.p, i }); }
   }
 
@@ -258,14 +284,15 @@ export class Sim {
     const d = defOf(m);
     if (d.kind === 'store') return d.cap! - (m.in![i] || 0);
     if (d.kind === 'site') return m.done ? 0 : (d.needs![i] || 0) - (m.in![i] || 0);
-    if (d.kind === 'burner') { if (i === BAKE.from) return d.capIn! - (m.in![i] || 0); if (FUEL[i]) return Math.ceil((d.fuelCap! - m.fuel!) / FUEL[i]!); }
+    if (d.kind === 'smelt') return MELTS[m.r!].cost[i] ? d.capIn! - (m.in![i] || 0) : 0;
+    if (d.kind === 'burner') { if (i === (d.from || BAKE.from)) return d.capIn! - (m.in![i] || 0); if (FUEL[i] && !d.self) return Math.ceil((d.fuelCap! - m.fuel!) / FUEL[i]!); }
     return 0;
   }
   insert(m: Machine, i: Item, n: number) {
     const d = BUILDS[m.b];
-    if (d.kind === 'burner' && FUEL[i]) { m.fuel = m.fuel! + FUEL[i]! * n; return; }
+    if (d.kind === 'burner' && FUEL[i] && !d.self) { m.fuel = m.fuel! + FUEL[i]! * n; return; }
     add(m.in!, i, n);
-    if (d.kind === 'site' && costList(d.needs!).every(([k, v]) => (m.in![k] || 0) >= v)) { m.done = 1; m.in = {}; this.stat('done.' + m.b); this.power(); this.rev++; this.events.push({ k: 'done', b: m.b, id: m.id }); }
+    if (d.kind === 'site' && costList(d.needs!).every(([k, v]) => (m.in![k] || 0) >= v)) { this.stat('done.' + m.b); const was = m.b; m.done = 1; m.in = {}; if (d.into) { m.b = d.into; this.fire(m); } this.power(); this.rev++; this.events.push({ k: 'done', b: was, id: m.id }); }
   }
   // 機械が作った物を、となりのベルトか倉庫へ1つ出す
   eject(m: Machine) {
@@ -284,6 +311,7 @@ export class Sim {
   step(cmds: Cmd[] = []) {
     const w = this.w; w.tick++; w.play++;
     for (const c of cmds) this.apply(c);
+    if (w.tick % 1200 === 0) for (const k of Object.keys(w.objs)) { const t = w.objs[k][1]; if (t > 0 && w.tick >= t) delete w.objs[k]; } // また生えた場所の記録は消して、世界を軽くする
     this.machines();
     while (w.goal < GOALS.length && (w.stats[GOALS[w.goal].count.s] || 0) >= GOALS[w.goal].count.n) { this.events.push({ k: 'goal', g: w.goal }); w.goal++; }
   }
@@ -297,21 +325,35 @@ export class Sim {
         if (n.b === 'belt') { if (n.it || n.d === (m.d + 2) % 4) continue; n.it = m.it; n.p = 0; n.f = (m.d + 2) % 4; m.it = ''; }
         else if (this.room(n, m.it) > 0) { if (n.b === 'store') this.stat('stored.' + m.it); this.insert(n, m.it, 1); m.it = ''; }
       } else if (d.kind === 'burner') {
-        if ((m.in!.clay || 0) > 0 && total(m.out) < d.capOut! && (m.p! > 0 || m.fuel! > 0)) {
-          if (m.p === 0) { const n = Math.min(d.batch || 1, m.in!.clay!, m.fuel!); m.fuel! -= n; if (n > 1) m.n = n; else delete m.n; }
-          if (++m.p! >= d.time!) { const n = Math.min(m.n || 1, m.in!.clay!); m.p = 0; add(m.in!, BAKE.from, -n); add(m.out!, BAKE.to, n); this.stat('got.' + BAKE.to, n); }
+        const from = d.from || BAKE.from, to = d.to || BAKE.to;
+        if ((m.in![from] || 0) > 0 && total(m.out) < d.capOut! && (m.p! > 0 || d.self || m.fuel! > 0)) {
+          if (m.p === 0) { const n = Math.min(d.batch || 1, m.in![from]!, d.self ? 99 : m.fuel!); if (!d.self) m.fuel! -= n; if (n > 1) m.n = n; else delete m.n; }
+          if (++m.p! >= d.time!) { const n = Math.min(m.n || 1, m.in![from]!); m.p = 0; add(m.in!, from, -n); add(m.out!, to, n); this.stat('got.' + to, n); }
         }
         if (fast || this.w.tick % 5 === 0) this.eject(m);
       } else if (d.kind === 'maker') {
         const r = this.net.get(m.id) || 0;
-        if (r && total(m.out) < d.capOut!) { m.p! += r; if (m.p! >= d.time! * 100) { m.p! -= d.time! * 100; add(m.out!, d.item!, 1); this.stat('auto.' + d.item); } }
+        if (r && total(m.out) < d.capOut!) { m.p! += r; if (m.p! >= d.time! * 100) { m.p! -= d.time! * 100; add(m.out!, itemOf(m), 1); this.stat('auto.' + itemOf(m)); if (m.o) this.stat('auto.ore'); } }
         if (fast || this.w.tick % 5 === 0) this.eject(m);
+      } else if (d.kind === 'smelt') {
+        const c = MELTS[m.r!], rate = d.power ? this.net.get(m.id) || 0 : m.air! > 0 ? 100 : 0;
+        if (rate && this.fed(m, d)) {
+          if (!d.power) m.air!--; m.p! += rate * d.speed!;
+          if (m.p! >= c.time * 100) { m.p! -= c.time * 100; for (const [i, n] of costList(c.cost)) add(m.in!, i, -n); add(m.out!, c.to, c.n); this.stat('got.' + c.to, c.n); }
+        }
+        if (fast || d.power || this.w.tick % 5 === 0) this.eject(m);
+      } else if (d.kind === 'bellows') {
+        const r = this.net.get(m.id) || 0; if (!r) continue; m.p! += r; if (m.p! < 100) continue; m.p! -= 100; let hit = false;
+        for (const [x, y] of this.around(m)) { const n = this.machineAt(x, y); if (n && n.air !== undefined && !BUILDS[n.b].power && n.air < AIR_MAX) { n.air++; hit = true; } } if (hit) this.stat('auto.air');
       }
     }
   }
+  // 炉に材料がそろっていて、できた物を置く場所もあるか
+  fed(m: Machine, d: BuildDef) { const c = MELTS[m.r!]; return total(m.out) + c.n <= d.capOut! && costList(c.cost).every(([i, n]) => (m.in![i] || 0) >= n); }
   busy(m: Machine) {
     const d = defOf(m);
-    if (d.kind === 'burner') return (m.in!.clay || 0) > 0 && total(m.out) < d.capOut! && (m.p! > 0 || m.fuel! > 0);
+    if (d.kind === 'burner') return (m.in![d.from || BAKE.from] || 0) > 0 && total(m.out) < d.capOut! && (m.p! > 0 || !!d.self || m.fuel! > 0);
+    if (d.kind === 'smelt') return this.fed(m, d) && (d.power ? (this.net.get(m.id) || 0) > 0 : m.air! > 0);
     if (d.kind === 'maker') return (this.net.get(m.id) || 0) > 0 && total(m.out) < d.capOut!;
     return false;
   }

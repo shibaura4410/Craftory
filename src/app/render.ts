@@ -1,8 +1,8 @@
 // 世界を描く。計算はしない
-import { BUILDS, defOf, Item, LINE, O, T } from '../core/data';
+import { BUILDS, defOf, Item, LINE, MELTS, O, ORE, T } from '../core/data';
 import { at, H, hash, inMap, W } from '../core/map';
-import { DX, DY, Machine, Sim, total } from '../core/sim';
-import { Art, groundArt, Mk, Sprite } from './art';
+import { DX, DY, itemOf, Machine, Sim, total } from '../core/sim';
+import { Art, CHUNK, groundArt, Mk, Sprite } from './art';
 
 export interface Person { x: number; y: number; dir: string; step: number; moving: boolean; swing: number; look: number; name: string; me: boolean; dim?: boolean; say?: string; tool?: string }
 export interface Ghost { b: string; x: number; y: number; ok: boolean; path?: [number, number, number][]; bad?: Set<number>; erase?: Set<number> }
@@ -11,16 +11,20 @@ export interface View { cx: number; cy: number; k: number; w: number; h: number;
 export interface Scene { sim: Sim; view: View; alpha: number; time: number; people: Person[]; ghost: Ghost | null; mark: { x: number; y: number; big?: boolean } | null; fx: Fx[]; hits: Map<number, number>; stick: { x: number; y: number; dx: number; dy: number } | null; top: number; far: boolean }
 
 export class Renderer {
-  ground!: HTMLCanvasElement; seed = -1; sorted: { y: number; f: () => void }[] = [];
+  ground!: (cx: number, cy: number) => HTMLCanvasElement; tiles = new Map<number, HTMLCanvasElement>(); seed = -1; sorted: { y: number; f: () => void }[] = [];
   constructor(public g: CanvasRenderingContext2D, public art: Art, public mk: Mk, public font = 'system-ui, sans-serif') {}
-  setMap(sim: Sim) { if (this.seed === sim.w.seed) return; this.seed = sim.w.seed; this.ground = groundArt(this.mk, sim.map, sim.w.seed); }
+  setMap(sim: Sim) { if (this.seed === sim.w.seed) return; this.seed = sim.w.seed; this.tiles.clear(); this.ground = groundArt(this.mk, sim.map, sim.w.seed); }
+  tile(x: number, y: number) { const k = y * 99 + x; let c = this.tiles.get(k); if (!c) this.tiles.set(k, c = this.ground(x, y)); return c; }
   draw(s: Scene) {
     const { g, art } = this, { sim, view: v, time } = s, k = v.k, S = 16 * k; this.setMap(sim);
     const ox = Math.round(v.w / 2 - v.cx * S), oy = Math.round(v.h / 2 - v.cy * S), X = (x: number) => ox + Math.round(x * 16) * k, Y = (y: number) => oy + Math.round(y * 16) * k;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.imageSmoothingEnabled = false; g.fillStyle = '#4f7a3a'; g.fillRect(0, 0, v.w, v.h);
     const x0 = Math.max(0, Math.floor(-ox / S)), y0 = Math.max(0, Math.floor(-oy / S)), x1 = Math.min(W, Math.ceil((v.w - ox) / S)), y1 = Math.min(H, Math.ceil((v.h - oy) / S));
     if (x1 <= x0 || y1 <= y0) return;
-    g.drawImage(this.ground, x0 * 16, y0 * 16, (x1 - x0) * 16, (y1 - y0) * 16, ox + x0 * S, oy + y0 * S, (x1 - x0) * S, (y1 - y0) * S);
+    const a0 = Math.floor(x0 / CHUNK), b0 = Math.floor(y0 / CHUNK), a1 = Math.floor((x1 - 1) / CHUNK), b1 = Math.floor((y1 - 1) / CHUNK), C = CHUNK * S;
+    for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) g.drawImage(this.tile(a, b), ox + a * C, oy + b * C, C, C);
+    // 次に見えそうな所を、1コマに1つだけ先に描いておく
+    ahead: for (let b = Math.max(0, b0 - 1); b <= Math.min(H / CHUNK - 1, b1 + 1); b++) for (let a = Math.max(0, a0 - 1); a <= Math.min(W / CHUNK - 1, a1 + 1); a++) if (!this.tiles.has(b * 99 + a)) { this.tile(a, b); break ahead; }
     const put = (sp: Sprite, x: number, y: number) => g.drawImage(sp.c, x, y, sp.w * k, sp.h * k);
     // 川の流れ
     g.fillStyle = '#8fc6e2'; const fl = time * 14;
@@ -40,7 +44,7 @@ export class Renderer {
       else if (o === O.twig) put(art.s.twig, px, py + 5 * k);
       else if (o === O.vine) put(art.s.vine, px, py + 6 * k);
       else if (o === O.tree) this.sorted.push({ y: y + .95, f: () => { const hide = s.people.some(p => p.me && Math.abs(p.x - x - .5) < .75 && p.y < y + .9 && p.y > y - .9); if (hide) g.globalAlpha = .5; put(h & 1 ? art.s.tree : art.s.tree2, px - 4 * k + sx, py - 16 * k); g.globalAlpha = 1; } });
-      else if (o === O.boulder) this.sorted.push({ y: y + .9, f: () => { put(art.s.boulder, px + sx, py - k); const st = sim.w.objs[i]; if (st && st[1] === 0 && st[0]) put(st[0] > 1 ? art.s.crack2 : art.s.crack1, px + sx, py + 3 * k); } });
+      else if (o >= O.boulder) this.sorted.push({ y: y + .9, f: () => { put(o === O.boulder ? art.s.boulder : art.s[o === O.copper ? 'orecopper' : o === O.tin ? 'oretin' : 'oreiron'], px + sx, py - k); const st = sim.w.objs[i]; if (st && st[1] === 0 && st[0]) put(st[0] > 1 ? art.s.crack2 : art.s.crack1, px + sx, py + 3 * k); } });
     }
     for (const p of s.people) this.sorted.push({ y: p.y, f: () => this.person(p, X, Y, k) });
     this.sorted.sort((a, b) => a.y - b.y); for (const o of this.sorted) o.f();
@@ -81,17 +85,21 @@ export class Renderer {
       if (d.kind === 'site' && !m.done) { put(art.s.site, px, py); const need = Object.values(d.needs!).reduce((a, b) => a + b!, 0), v = total(m.in) / need; over.push(() => this.bar(px + 6 * k, py + 21 * k, 36 * k, v, k)); return; }
       put(art.s[(d.kind === 'site' ? 'bigwheel' : 'wheel') + (spin % 4) + lv], px, py); return;
     }
-    const sprite = d.kind === 'store' ? art.s['store' + lv] : m.b === 'kiln' ? art.s['kiln' + lv] : m.b === 'fire' ? art.s.fire : art.s[m.b + (pw && total(m.out) < d.capOut! ? Math.floor(s.time * (2 + pw / 20) * (1 + ((m.lv || 1) - 1) * .5)) % 4 : 0) + lv];
+    const sprite = d.kind === 'store' ? art.s['store' + lv] : m.b === 'kiln' ? art.s['kiln' + lv] : d.kind === 'burner' || d.kind === 'smelt' ? art.s[m.b + lv] : art.s[m.b + (pw && (d.kind === 'bellows' || total(m.out) < d.capOut!) ? Math.floor(s.time * (2 + pw / 20) * (1 + ((m.lv || 1) - 1) * .5)) % 4 : 0) + lv];
     const busy = sim.busy(m), top = py + d.h * S - (sprite.h - (m.b === 'fire' ? 0 : 2)) * k;
     this.sorted.push({ y: m.y + d.h - .1, f: () => {
       put(sprite, px, top);
       if (m.b === 'kiln') { if (busy) { g.globalAlpha = .85 + .15 * Math.sin(s.time * 9); put(art.s.glow, px + 10 * k, top + 25 * k); g.globalAlpha = 1; for (let i = 0; i < 3; i++) { const t = (s.time * .5 + i / 3) % 1; g.globalAlpha = .5 * (1 - t); g.fillStyle = '#e9e6e0'; const r = Math.round(2 + t * 4) * k; g.fillRect(px + Math.round(22 + Math.sin(t * 5 + i) * 2) * k, top - Math.round(t * 16) * k, r, r); g.globalAlpha = 1; } } }
+      if (m.b === 'pit' && busy) { g.globalAlpha = .7 + .2 * Math.sin(s.time * 7); g.fillStyle = '#e5502e'; g.fillRect(px + 13 * k, top + 26 * k, 6 * k, 3 * k); for (let i = 0; i < 4; i++) { const t = (s.time * .35 + i / 4) % 1; g.globalAlpha = .55 * (1 - t); g.fillStyle = '#cfc9c4'; const r = Math.round(3 + t * 5) * k; g.fillRect(px + Math.round(13 + Math.sin(t * 4 + i) * 4) * k, top + Math.round(6 - t * 20) * k, r, r); } g.globalAlpha = 1; }
+      if (d.kind === 'smelt' && busy) { const big = m.b === 'blaston', q = .8 + .2 * Math.sin(s.time * 13); g.globalAlpha = q; if (big) g.drawImage(art.s.melt.c, px + 17 * k, top + 48 * k, 14 * k, 15 * k); else put(art.s.melt, px + 11 * k, top + 28 * k); g.fillStyle = '#ffd75e'; g.fillRect(px + (big ? 15 : 10) * k, top + 2 * k, (big ? 18 : 12) * k, 2 * k); for (let i = 0; i < 4; i++) { const t = (s.time * .8 + i / 4) % 1; g.globalAlpha = 1 - t; g.fillStyle = i & 1 ? '#ffd75e' : '#f59a35'; g.fillRect(px + Math.round((big ? 23 : 15) + Math.sin(i * 9 + Math.floor(s.time * .8 + i / 4) * 5) * 6) * k, top - Math.round(t * 14) * k, 2 * k, 2 * k); } g.globalAlpha = 1; }
       if (m.b === 'fire' && (busy || m.fuel! > 0)) put(art.s['flame' + (Math.floor(s.time * 7) & 1)], px + 3 * k, top + 3 * k);
     } });
-    if (busy) over.push(() => { const v = m.b === 'fire' || m.b === 'kiln' ? m.p! / d.time! : m.p! / (d.time! * 100); this.bar(px + 3 * k, py + d.h * S + k, d.w * S - 6 * k, v, k); });
+    if (busy) over.push(() => { const v = d.kind === 'burner' ? m.p! / d.time! : m.p! / ((d.kind === 'smelt' ? MELTS[m.r!].time : d.time!) * 100); this.bar(px + 3 * k, py + d.h * S + k, d.w * S - 6 * k, v, k); });
     // 困っている時の吹き出し
-    let need = ''; if (d.kind === 'maker') need = !pw ? 'power' : total(m.out) >= d.capOut! ? d.item! : ''; if (d.kind === 'burner' && m.in!.clay && !busy) need = total(m.out) >= d.capOut! ? 'brick' : m.b === 'fire' ? 'twig' : 'log';
-    if (d.kind === 'burner' && !need && !busy && total(m.out)) need = 'brick';
+    let need = ''; if (d.kind === 'maker') need = !pw ? 'power' : total(m.out) >= d.capOut! ? itemOf(m) : ''; if (d.kind === 'bellows' && !pw) need = 'power';
+    if (d.kind === 'smelt' && !busy && (total(m.in) || total(m.out))) { const c = MELTS[m.r!], lack = (Object.keys(c.cost) as Item[]).find(i => (m.in![i] || 0) < c.cost[i]!); need = total(m.out) + c.n > d.capOut! ? c.to : lack || (d.power ? 'power' : 'wind'); }
+    if (m.b === 'pit' && !busy && total(m.out)) need = 'charcoal'; if (d.kind === 'burner' && !d.self && m.in!.clay && !busy) need = total(m.out) >= d.capOut! ? 'brick' : m.b === 'fire' ? 'twig' : 'log';
+    if (d.kind === 'burner' && !d.self && !need && !busy && total(m.out)) need = 'brick';
     if (need) over.push(() => { const bx = px + (d.w * S) / 2 - 9 * k, by = top - 15 * k + Math.round(Math.sin(s.time * 4)) * k; g.fillStyle = '#2b2433'; g.fillRect(bx + k, by, 16 * k, 17 * k); g.fillRect(bx, by + k, 18 * k, 15 * k); g.fillRect(bx + 7 * k, by + 17 * k, 4 * k, 2 * k); g.fillStyle = need === 'power' || total(m.out) < d.capOut! && need !== 'brick' ? '#ffd9c9' : '#fff7df'; g.fillRect(bx + k, by + k, 16 * k, 15 * k); put(art.icons[need], bx + 3 * k, by + 2 * k); });
   }
   bar(x: number, y: number, w: number, v: number, k: number) { const g = this.g; g.fillStyle = '#2b2433'; g.fillRect(x, y, w, 4 * k); g.fillStyle = '#5a5263'; g.fillRect(x + k, y + k, w - 2 * k, 2 * k); g.fillStyle = '#ffd75e'; g.fillRect(x + k, y + k, Math.round(((w - 2 * k) / k) * Math.max(0, Math.min(1, v))) * k, 2 * k); }
@@ -102,14 +110,14 @@ export class Renderer {
     if (h.erase) { for (const id of h.erase) { const m = s.sim.byId.get(id); if (m) s.sim.cells(m, (_, x, y) => cell(x, y, 'rgba(220,60,50,.5)')); } return; }
     if (!d) return;
     // 置ける地面を光らせる
-    const want = d.on === 'rock' ? T.rock : d.on === 'clay' ? T.clay : d.on === 'water' ? T.water : -1;
-    if (want >= 0) { const a = .16 + .1 * Math.sin(time * 4); for (let y = Math.max(0, Math.floor(-oy / S)); y < Math.min(H, (v.h - oy) / S); y++) for (let x = Math.max(0, Math.floor(-ox / S)); x < Math.min(W, (v.w - ox) / S); x++) if (inMap(x, y) && s.sim.map.terr[at(x, y)] === want && !s.sim.grid[at(x, y)]) cell(x, y, `rgba(255,240,150,${a})`); }
+    const want = d.on === 'rock' ? T.rock : d.on === 'clay' ? T.clay : d.on === 'water' ? T.water : d.on === 'ore' ? 99 : -1;
+    if (want >= 0) { const a = .16 + .1 * Math.sin(time * 4); for (let y = Math.max(0, Math.floor(-oy / S)); y < Math.min(H, (v.h - oy) / S); y++) for (let x = Math.max(0, Math.floor(-ox / S)); x < Math.min(W, (v.w - ox) / S); x++) if (inMap(x, y) && (want === 99 ? !!ORE[s.sim.map.terr[at(x, y)]] : s.sim.map.terr[at(x, y)] === want) && !s.sim.grid[at(x, y)]) cell(x, y, `rgba(255,240,150,${a})`); }
     if (LINE.has(h.b)) {
       for (const [x, y, dir] of h.path || []) { const bad = h.bad!.has(at(x, y)); g.globalAlpha = .8; if (h.b === 'belt') { g.save(); g.translate(ox + (x + .5) * S, oy + (y + .5) * S); g.rotate(((dir - 1) * Math.PI) / 2); g.drawImage(art.s['belt' + (Math.floor(time * 8) % 4)].c, -S / 2, -S / 2, S, S); g.restore(); } else if (h.b === 'bridge') g.drawImage(art.s.bridge.c, ox + x * S, oy + y * S, S, S); else { const on = new Set(h.path!.map(p => at(p[0], p[1]))); let m = 0; for (let a = 0; a < 4; a++) { const nx = x + DX[a], ny = y + DY[a], n = s.sim.machineAt(nx, ny); if (on.has(at(nx, ny)) || (n && s.sim.isPower(n))) m |= 1 << a; } g.drawImage(art.s[`shaft${m}_0`].c, ox + x * S, oy + y * S, S, S); } g.globalAlpha = 1; cell(x, y, bad ? 'rgba(230,60,50,.5)' : 'rgba(120,220,120,.28)'); }
       return;
     }
     if (h.x < 0) return;
-    const sp = h.b === 'bigwheel' ? art.s.site : h.b === 'wheel' ? art.s.wheel0 : art.s[h.b] || art.s[h.b + '0'];
+    const sp = d.kind === 'site' ? art.s.site : h.b === 'wheel' ? art.s.wheel0 : art.s[h.b] || art.s[h.b + '0'];
     for (let y = 0; y < d.h; y++) for (let x = 0; x < d.w; x++) cell(h.x + x, h.y + y, h.ok ? 'rgba(120,230,120,.45)' : 'rgba(230,60,50,.5)');
     g.globalAlpha = .75; g.drawImage(sp.c, ox + h.x * S, oy + (h.y + d.h) * S - (sp.h - (sp.h > d.h * 16 ? 2 : 0)) * k, sp.w * k, sp.h * k); g.globalAlpha = 1;
     g.strokeStyle = h.ok ? '#fff' : '#ff8d7d'; g.lineWidth = 2 * v.dpr; g.strokeRect(ox + h.x * S, oy + h.y * S, d.w * S, d.h * S);

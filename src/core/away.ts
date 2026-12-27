@@ -33,12 +33,12 @@ export function away(sim: Sim, elapsedMs: number): AwayResult {
     full: w.m.some(m => m.b === 'store' && ITEM_IDS.some(i => sim.room(m, i) <= 0)),
     noFuel: w.m.some(m => m.b === 'kiln' && !m.fuel && !m.p && !!m.in!.clay) };
 }
-const belts = (s: Sim) => { let n = 0; for (const m of s.w.m) if (m.it) n += m.id; return n; };
+const belts = (s: Sim) => { let n = 0; for (const m of s.w.m) { if (m.it) n += m.id; if (m.air !== undefined && m.air < 540) n += (m.air + 1) * 7; } return n; };
 function reps(m: Machine, s: { in: Bag; out: Bag; fuel: number }): number {
   const d = defOf(m); let k = 1e9;
   const lim = (cur: number, was: number, cap: number) => { const v = cur - was; if (v > 0) k = Math.min(k, Math.floor((cap - cur) / v) - 1); if (v < 0) k = Math.min(k, Math.floor(cur / -v) - 1); };
   if (d.kind === 'store') { for (const i of ITEM_IDS) lim(m.in![i] || 0, s.in[i] || 0, d.cap!); }
   else if (d.kind === 'site') { for (const i of ITEM_IDS) if (d.needs![i]) lim(m.in![i] || 0, s.in[i] || 0, d.needs![i]!); }
-  else { lim(m.in?.clay || 0, s.in.clay || 0, d.capIn || 1e9); lim(total(m.out), total(s.out), d.capOut || 1e9); if (m.fuel !== undefined) lim(m.fuel, s.fuel, 1e9); }
+  else { for (const i of ITEM_IDS) if (s.in[i] || m.in?.[i]) lim(m.in![i] || 0, s.in[i] || 0, d.capIn || 1e9); lim(total(m.out), total(s.out), d.capOut || 1e9); if (m.fuel !== undefined) lim(m.fuel, s.fuel, 1e9); }
   return k;
 }

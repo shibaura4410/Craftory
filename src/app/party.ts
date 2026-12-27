@@ -1,4 +1,5 @@
 // 友だちと遊ぶ係。親を1人に決め、親が操作に順番を付けて配る。全員が同じ計算をする
+import { H, W } from '../core/map';
 import { clean, okWorld } from '../core/cmd';
 import { Cmd, World } from '../core/sim';
 import { RULES } from '../core/config';
@@ -114,8 +115,8 @@ export class Party {
       case 'log': if (this.role !== 'guest' || slot !== this.host || !Array.isArray(m.l)) return; for (const q of m.l.slice(-30)) { const l = q && typeof q === 'object' ? parse(q as Record<string, unknown>) : null; if (l && !this.chat.has(l.id)) { this.chat.put(l); this.on.chat(l, true); } } return;
       case 'resync': if (this.role === 'host') { this.synced.delete(slot); this.fresh.add(slot); } return;
       case 'bye': case 'hide': if (slot === this.host && this.role === 'guest') { this.host = 0; if (typeof m.key === 'string') this.lock.key(m.key); this.seek(typeof m.key === 'string' ? 0 : 1500 + this.net.slot * 200); } this.synced.delete(slot); return;
-      case 'p': { const h = this.hi.get(slot), x = Number(m.x), y = Number(m.y); if (!h || !(x >= 0 && x <= 64 && y >= 0 && y <= 64)) return; const o = this.mates.get(slot); const dir = 'udlr'.includes(String(m.d)) ? String(m.d) : 'd';
-        const n: Mate = o || { slot, pid: h.pid, name: h.name, x, y, tx: x, ty: y, dir, moving: false, step: 0, swing: 0, seen: 0 }; Object.assign(n, { tx: x, ty: y, dir, moving: !!m.m, tool: m.o === 'axe' || m.o === 'hammer' ? m.o : undefined, seen: Date.now() }); if (m.s) n.swing = 1; if (Math.hypot(n.x - x, n.y - y) > 4) { n.x = x; n.y = y; } this.mates.set(slot, n); return; }
+      case 'p': { const h = this.hi.get(slot), x = Number(m.x), y = Number(m.y); if (!h || !(x >= 0 && x <= W && y >= 0 && y <= H)) return; const o = this.mates.get(slot); const dir = 'udlr'.includes(String(m.d)) ? String(m.d) : 'd';
+        const n: Mate = o || { slot, pid: h.pid, name: h.name, x, y, tx: x, ty: y, dir, moving: false, step: 0, swing: 0, seen: 0 }; Object.assign(n, { tx: x, ty: y, dir, moving: !!m.m, tool: m.o === 'axe' || m.o === 'hammer' || m.o === 'pick' ? m.o : undefined, seen: Date.now() }); if (m.s) n.swing = 1; if (Math.hypot(n.x - x, n.y - y) > 4) { n.x = x; n.y = y; } this.mates.set(slot, n); return; }
     }
   }
   say(text: string) { const l = this.chat.write(this.s.me, this.name, text); if (typeof l === 'object') for (const p of this.net.peers.values()) if (!this.odd.has(p.slot)) this.net.send(p.slot, { t: 'say', ...wire(l) }); return l; }
