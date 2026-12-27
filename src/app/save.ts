@@ -2,6 +2,9 @@
 import { KEY } from '../core/config';
 import { World } from '../core/sim';
 
+// 確認用: ?as=b を付けると、1台の中で別の人として動く
+const as = (new URLSearchParams(location.search).get('as') || '').replace(/[^a-z0-9]/g, '');
+export const NS = as ? `${KEY}@${as}` : KEY;
 export interface SaveFile { v: 1; id: string; epoch: number; at: number; shared?: boolean; world: World }
 export interface SaveInfo { slot: string; at: number; play: number; goal: number }
 export interface WorldInfo { id: string; at: number; play: number; shared: boolean }
@@ -12,7 +15,7 @@ export interface Store {
 }
 const BACKUPS = 10, BACKUP_MS = 5 * 60 * 1000;
 export class LocalStore implements Store {
-  private k(id: string, slot: string) { return `${KEY}.w.${id}.${slot}`; }
+  private k(id: string, slot: string) { return `${NS}.w.${id}.${slot}`; }
   // 画面を閉じる瞬間にも間に合うように、待たずに書く
   saveNow(f: SaveFile): boolean {
     const s = JSON.stringify(f), k = this.k(f.id, 'cur');
@@ -35,8 +38,8 @@ export class LocalStore implements Store {
   async list(id: string): Promise<SaveInfo[]> { return this.index(id); }
   private newest(id: string) { for (const i of this.index(id)) { const f = this.loadNow(id, i.slot); if (f) return f; } return null; }
 }
-const get = (k: string) => { try { return localStorage.getItem(`${KEY}.${k}`); } catch { return null; } };
-const set = (k: string, v: string) => { try { localStorage.setItem(`${KEY}.${k}`, v); } catch { /* 書けない */ } };
+const get = (k: string) => { try { return localStorage.getItem(`${NS}.${k}`); } catch { return null; } };
+const set = (k: string, v: string) => { try { localStorage.setItem(`${NS}.${k}`, v); } catch { /* 書けない */ } };
 export const rid = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 export const prefs = {
   me() { let id = get('me'); if (!id) { id = rid(8); set('me', id); } return id; },

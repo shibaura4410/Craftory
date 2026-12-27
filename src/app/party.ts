@@ -2,7 +2,7 @@
 import { clean, okWorld } from '../core/cmd';
 import { Cmd, World } from '../core/sim';
 import { Lock, Msg, Net } from './net';
-import { rid } from './save';
+import { NS, rid } from './save';
 import { Session } from './session';
 
 export interface Mate { slot: number; pid: string; name: string; x: number; y: number; tx: number; ty: number; dir: string; moving: boolean; step: number; swing: number; tool?: string; seen: number }
@@ -14,7 +14,7 @@ export class Party {
   frames: { n: number; c: Cmd[]; h?: number }[] = []; full = false; signal: 'wait' | 'ok' | 'bad' = 'wait'; since = Date.now(); nextTry = 0; errors = 0; asked = false; hidden = false; wantWorld = 0; led = false; seeking = 0;
   private timer: ReturnType<typeof setInterval>;
   constructor(public s: Session, public name: string, public has: boolean, private on: PartyHooks) {
-    this.lock = new Lock(s.id); let kept: { slot: number; token: string } | null = null; const key = 'slot-' + s.id; try { kept = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { /* なし */ }
+    this.lock = new Lock(s.id); let kept: { slot: number; token: string } | null = null; const key = `${NS}.slot-${s.id}`; try { kept = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { /* なし */ }
     this.net = new Net(s.id, { open: x => this.opened(x), close: x => this.gone(x), msg: (x, m) => this.msg(x, m), change: () => this.on.status(), signal: v => { if (v === 'full') this.full = true; if (v === 'open') this.signal = 'ok'; if (v === 'fail') this.signal = 'bad'; this.on.status(); } },
       { get: () => kept, set: v => { try { sessionStorage.setItem(key, JSON.stringify(v)); } catch { /* 書けない */ } } });
     s.party = this; s.paused = true; this.seeking = Date.now(); this.net.open(); this.timer = setInterval(() => this.tick(), 250);

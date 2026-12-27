@@ -65,7 +65,7 @@ class App {
         document.addEventListener('visibilitychange', () => this.visible(!document.hidden));
         addEventListener('pagehide', () => { if (!this.started)
             return; this.sync(true); this.party?.leave(); this.s.save(); });
-        addEventListener('storage', e => { if (e.key === 'g2d.open' && e.newValue && e.newValue !== this.tab && this.started)
+        addEventListener('storage', e => { if (e.key === `${save_1.NS}.open` && e.newValue && e.newValue !== this.tab && this.started)
             this.elsewhere(); });
         addEventListener('hashchange', () => { if (this.linkId())
             location.reload(); });
@@ -204,7 +204,7 @@ class App {
         }
     }
     claim() { try {
-        localStorage.setItem('g2d.open', this.tab);
+        localStorage.setItem(`${save_1.NS}.open`, this.tab);
     }
     catch { /* 書けない */ } }
     elsewhere() { this.party?.stop(); this.s.paused = true; this.started = false; this.cover((0, dom_1.h)('h2', {}, 'ほかの画面で開いています'), (0, dom_1.h)('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
@@ -601,7 +601,7 @@ class App {
         const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
         return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
                 ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 8c26f53b`)]];
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 49988a94`)]];
     }
     confirm(title, text, yes, f) { const c = this.cover((0, dom_1.h)('h2', {}, title), (0, dom_1.h)('p', {}, text), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
     showAway() { const a = this.s.awayInfo; if (!a)
@@ -2600,7 +2600,7 @@ class Party {
         this.seeking = 0;
         this.lock = new net_1.Lock(s.id);
         let kept = null;
-        const key = 'slot-' + s.id;
+        const key = `${save_1.NS}.slot-${s.id}`;
         try {
             kept = JSON.parse(sessionStorage.getItem(key) || 'null');
         }
@@ -3389,12 +3389,15 @@ exports.Lock = Lock;
 },
 "app/save.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.prefs = exports.rid = exports.LocalStore = void 0;
+exports.prefs = exports.rid = exports.LocalStore = exports.NS = void 0;
 // セーブの置き場所。今は端末の中だけ。後でネット上の置き場所を、同じ形(Store)で足す
 const config_1 = require("core/config.js");
+// 確認用: ?as=b を付けると、1台の中で別の人として動く
+const as = (new URLSearchParams(location.search).get('as') || '').replace(/[^a-z0-9]/g, '');
+exports.NS = as ? `${config_1.KEY}@${as}` : config_1.KEY;
 const BACKUPS = 10, BACKUP_MS = 5 * 60 * 1000;
 class LocalStore {
-    k(id, slot) { return `${config_1.KEY}.w.${id}.${slot}`; }
+    k(id, slot) { return `${exports.NS}.w.${id}.${slot}`; }
     // 画面を閉じる瞬間にも間に合うように、待たずに書く
     saveNow(f) {
         const s = JSON.stringify(f), k = this.k(f.id, 'cur');
@@ -3464,13 +3467,13 @@ class LocalStore {
 }
 exports.LocalStore = LocalStore;
 const get = (k) => { try {
-    return localStorage.getItem(`${config_1.KEY}.${k}`);
+    return localStorage.getItem(`${exports.NS}.${k}`);
 }
 catch {
     return null;
 } };
 const set = (k, v) => { try {
-    localStorage.setItem(`${config_1.KEY}.${k}`, v);
+    localStorage.setItem(`${exports.NS}.${k}`, v);
 }
 catch { /* 書けない */ } };
 const rid = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');

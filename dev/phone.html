@@ -1,0 +1,6 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="robots" content="noindex"><title>スマホの大きさで見る（開発用）</title>
+<body style="margin:0;background:#222;display:flex;gap:16px;justify-content:center"><script>
+// ?n=2 で2台ぶん並べる。#w= は2台目以降に渡す
+const q = new URLSearchParams(location.search), n = +q.get('n') || 1, w = +q.get('w') || 390, h = +q.get('h') || 844;
+for (let i = 0; i < n; i++) { const f = document.createElement('iframe'); f.title = 'スマホ' + (i + 1); f.style.cssText = `width:${w}px;height:${h}px;border:0;background:#000`; f.src = `../?debug=1&as=${'abcd'[i]}${q.get('s') || ''}${q.get('v') ? '&t=' + q.get('v') : ''}${i ? location.hash : ''}`; document.body.append(f); }
+</script></body></html>

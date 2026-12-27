@@ -7,7 +7,7 @@ import { makeArt, Mk } from './art';
 import { h } from './dom';
 import { Fx, Ghost, Person, Renderer, View } from './render';
 import { Party } from './party';
-import { LocalStore, prefs, rid, SaveFile } from './save';
+import { LocalStore, NS, prefs, rid, SaveFile } from './save';
 import { Session } from './session';
 import { Walker } from './walker';
 
@@ -32,7 +32,7 @@ class App {
     document.title = APP_NAME; this.layout(); this.resize(); addEventListener('resize', () => this.resize()); this.input();
     addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('dblclick', e => e.preventDefault());
     document.addEventListener('visibilitychange', () => this.visible(!document.hidden)); addEventListener('pagehide', () => { if (!this.started) return; this.sync(true); this.party?.leave(); this.s.save(); });
-    addEventListener('storage', e => { if (e.key === 'g2d.open' && e.newValue && e.newValue !== this.tab && this.started) this.elsewhere(); });
+    addEventListener('storage', e => { if (e.key === `${NS}.open` && e.newValue && e.newValue !== this.tab && this.started) this.elsewhere(); });
     addEventListener('hashchange', () => { if (this.linkId()) location.reload(); });
     const link = this.linkId(); if (link) { const f = this.store.loadNow(link); history.replaceState(null, '', location.pathname + location.search.replace(/[?&]openExternalBrowser=1/, '')); if (f) { f.shared = true; this.play(f); } else this.invited(link); return; }
     const id = prefs.last, f = id ? this.store.loadNow(id) : null;
@@ -76,7 +76,7 @@ class App {
     this.w = new Walker(() => this.sim); this.w.x = this.me.x / 100; this.w.y = this.me.y / 100; this.w.unstick(); this.v.cx = this.w.x; this.v.cy = this.w.y; this.goalShown = this.sim.w.goal; this.goalSig = this.bagSig = '';
     if (!this.last) { this.last = performance.now(); requestAnimationFrame(t => this.frame(t)); }
   }
-  claim() { try { localStorage.setItem('g2d.open', this.tab); } catch { /* 書けない */ } }
+  claim() { try { localStorage.setItem(`${NS}.open`, this.tab); } catch { /* 書けない */ } }
   elsewhere() { this.party?.stop(); this.s.paused = true; this.started = false; this.cover(h('h2', {}, 'ほかの画面で開いています'), h('p', {}, '同じ世界を2つの画面で同時に進めると、セーブがずれます。'), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => location.reload() }, 'ここで続ける'))); }
   hiddenAt = 0; lock: { release(): Promise<void> } | null = null;
   visible(on: boolean) {
