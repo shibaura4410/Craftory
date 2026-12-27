@@ -48,6 +48,7 @@ export class Walker {
   }
   // stick: 指でなぞっている向き。何かに届いたら f を呼ぶ
   update(dt: number, stick: [number, number] | null, f: { hit: (i: number) => void; open: (id: number) => void }) {
+    this.unstick(); // 立っている所に、木が生えたり友だちが機械を置いたりした時
     this.moving = false; this.swing = Math.max(0, this.swing - dt * 3.2); this.wait -= dt;
     if (stick) { this.stop(); this.move(stick[0], stick[1], dt); return; }
     if (this.path.length) {
