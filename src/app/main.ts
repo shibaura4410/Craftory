@@ -153,8 +153,8 @@ class App {
   toast(t: string, gold = false) { const e = h('div', { class: 'toast' + (gold ? ' gold' : '') }, t), box = $('toasts'); box.append(e); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => e.remove(), gold ? 3800 : 2600); }
   cover(...kids: (Node | null)[]) { const c = h('div', { class: 'cover' }, h('div', { class: 'card' }, ...kids)); document.body.append(c); return c; }
   layout() {
-    this.ui.append(h('section', { id: 'goal', onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), h('div', { id: 'toasts' }), h('div', { id: 'wait', hidden: true }),
-      h('footer', { id: 'foot' }, h('div', { id: 'bag', 'aria-label': '持ち物' }), h('nav', { id: 'bar' }, h('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), h('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), h('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))),
+    this.ui.append(h('section', { id: 'goal', hidden: true, onclick: () => { this.hintOpen = !this.hintOpen; this.goalSig = ''; this.hud(); } }), h('button', { id: 'menu', hidden: true, 'aria-label': '設定', onclick: () => this.openSheet('menu') }, '≡'), h('button', { id: 'net', hidden: true, 'aria-label': '友だち', onclick: () => this.openSheet('menu') }), h('div', { id: 'toasts' }), h('div', { id: 'wait', hidden: true }),
+      h('footer', { id: 'foot', hidden: true }, h('div', { id: 'bag', 'aria-label': '持ち物' }), h('nav', { id: 'bar' }, h('button', { id: 'b-craft', onclick: () => this.openSheet('craft') }, '作る'), h('button', { id: 'b-build', class: 'go', onclick: () => this.openSheet('build') }, '建てる'), h('button', { id: 'b-tech', onclick: () => this.openSheet('tech') }, '技術'))),
       h('div', { id: 'build', hidden: true }), h('section', { id: 'sheet', hidden: true }));
   }
 
@@ -324,5 +324,5 @@ class App {
   }
 }
 const app = new App(); app.start();
-if (new URLSearchParams(location.search).has('debug')) (window as unknown as { app: App }).app = app;
+if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { app: Object.assign(app, { data: { GOALS, BUILDS, RECIPES, O } }) });
 export type { App };
