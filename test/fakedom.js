@@ -6,9 +6,12 @@ class El {
   get id() { return this.attrs.id; } get children() { return this.kids.filter(k => k instanceof El); } get firstChild() { return this.kids[0]; } get offsetWidth() { return 1; }
   get disabled() { return 'disabled' in this.attrs; } get value() { return this._v || ''; } set value(v) { this._v = v; }
   setAttribute(k, v) { if (k === 'hidden') this.hidden = true; else this.attrs[k] = String(v); }
-  append(...k) { for (const c of k) { if (c instanceof El) { c.remove(); c.parent = this; } this.kids.push(c); } }
+  append(...k) { for (const c of k) { if (c instanceof El) { c.remove(); c.parent = this; } this.kids.push(c && c.nodeType === 3 ? c.nodeValue : c); } }
   replaceChildren(...k) { this.kids.forEach(c => { if (c instanceof El) c.parent = null; }); this.kids = []; this.append(...k); }
   remove() { if (this.parent) { this.parent.kids = this.parent.kids.filter(c => c !== this); this.parent = null; } }
+  getAttributeNames() { return Object.keys(this.attrs); } hasAttribute(k) { return k in this.attrs; } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } removeAttribute(k) { delete this.attrs[k]; }
+  get nodeType() { return 1; } get childNodes() { const s = this; return s.kids.map((k, i) => (k instanceof El ? k : { nodeType: 3, i, get nodeValue() { return s.kids[i]; }, set nodeValue(v) { s.kids[i] = v; } })); }
+  replaceChild(n, o) { const i = o instanceof El ? this.kids.indexOf(o) : o.i; if (o instanceof El) o.parent = null; if (n instanceof El) { n.parent = this; this.kids[i] = n; } else this.kids[i] = n.nodeValue; }
   addEventListener(t, f) { (this.ls[t] ||= []).push(f); }
   fire(t, e = {}) { const ev = { preventDefault() {}, stopPropagation() { this.stop = true; }, target: this, ...e }; for (let n = this; n && !ev.stop; n = n.parent) for (const f of n.ls[t] || []) f(ev); }
   click() { if (!this.disabled) this.fire('click'); }

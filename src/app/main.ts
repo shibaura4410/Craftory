@@ -4,7 +4,7 @@ import { at, H, inMap, W } from '../core/map';
 import { dirOf, suggestLine, suggestSpot, Tile } from '../core/path';
 import { costList, Ev, Machine, newWorld, Sim, total } from '../core/sim';
 import { makeArt, Mk } from './art';
-import { h } from './dom';
+import { h, morph } from './dom';
 import { Fx, Ghost, Person, Renderer, View } from './render';
 import { Party } from './party';
 import { LocalStore, NS, prefs, rid, SaveFile } from './save';
@@ -189,19 +189,19 @@ class App {
   refresh(force = false) {
     const sh = this.sheet; if (!sh || (this.touching && !force)) return; const sim = this.sim, me = this.me, m = sh.id ? sim.byId.get(sh.id) : undefined; if (sh.id && !m) { this.closeSheet(); return; }
     const sig = JSON.stringify([sh.kind, me.bag, me.tools, sim.w.goal, m && [m.in, m.out, m.fuel, m.done, sim.net.get(m.id), sim.busy(m)], sim.w.m.filter(x => x.b === 'store').map(x => x.in), sh.kind === 'menu' ? [prefs.name, this.s.shared, this.party && [this.party.role, ...[...this.party.hi].map(([k, v]) => [v.name, this.party!.net.alive(k)])]] : 0]);
-    if (sig === sh.sig) { this.tickSheet(m); return; } sh.sig = sig; const el = $('sheet'), old = el.querySelector('.body'), y = old ? old.scrollTop : 0;
+    if (sig === sh.sig) { this.tickSheet(m); return; } const same = !!sh.sig; sh.sig = sig; const el = $('sheet');
     const [title, body] = sh.kind === 'craft' ? this.craftSheet() : sh.kind === 'build' ? this.buildSheet() : sh.kind === 'tech' ? this.techSheet() : sh.kind === 'menu' ? this.menuSheet() : this.machineSheet(m!);
-    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, title), h('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), h('div', { class: 'body' }, ...body)); el.querySelector('.body')!.scrollTop = y; this.tickSheet(m);
+    const next = h('div', { class: 'body' }, ...body), old = el.querySelector('.body'); if (same && old && sh.kind !== 'menu') morph(old, next); else el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, title), h('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), next); this.tickSheet(m);
   }
   tickSheet(m?: Machine) { const g = document.querySelector<HTMLElement>('#sheet .gauge.live i'); if (g && m) { const d = BUILDS[m.b]; g.style.width = `${Math.round((100 * m.p!) / (d.time! * (d.kind === 'maker' ? 100 : 1)))}%`; } }
   craftSheet(): [string, Node[]] {
     const sim = this.sim, me = this.me, list = Object.entries(RECIPES).filter(([k, r]) => sim.unlocked(k) && !(r.tool && me.tools[r.tool])), tools = (Object.keys(me.tools) as Tool[]);
-    return ['作る', [...list.reverse().map(([k, r]) => { const can = sim.can(me, r.cost), go = (n: number) => () => this.s.send({ k: 'craft', r: k, n }); return h('div', { class: 'item' }, this.icon(r.item || r.tool!, 'big'), h('div', {}, h('div', { class: 't' }, r.name + (r.item ? `　${sim.have(me, r.item)}` : '')), h('div', { class: 's' }, r.note), this.chips(r.cost)), h('div', { class: 'acts' }, h('button', { class: 'go', disabled: !can, onclick: go(1) }, '作る'), r.item ? h('button', { disabled: !can, onclick: go(10) }, 'まとめて') : null)); }),
+    return ['作る', [...list.reverse().map(([k, r]) => { const can = sim.can(me, r.cost), go = (n: number) => () => this.s.send({ k: 'craft', r: k, n }); return h('div', { class: 'item', 'data-k': k }, this.icon(r.item || r.tool!, 'big'), h('div', {}, h('div', { class: 't' }, r.name + (r.item ? `　${sim.have(me, r.item)}` : '')), h('div', { class: 's' }, r.note), this.chips(r.cost)), h('div', { class: 'acts' }, h('button', { class: 'go', disabled: !can, onclick: go(1) }, '作る'), r.item ? h('button', { disabled: !can, onclick: go(10) }, 'まとめて') : null)); }),
       ...(list.length ? [] : [h('p', { class: 'msg' }, 'まだ作れる物はありません。先に石ころを拾いましょう。')]), ...(tools.length ? [h('div', { class: 'item' }, h('span', {}), h('div', { class: 's' }, `持っている道具: ${tools.map(t => RECIPES[t].name).join('、')}`))] : [])]];
   }
   buildSheet(): [string, Node[]] {
     const sim = this.sim, me = this.me, list = Object.entries(BUILDS).filter(([k]) => sim.unlocked(k)).reverse(); if (!list.length) return ['建てる', [h('p', { class: 'msg' }, 'まだ建てられる物はありません。上の目標を進めると増えます。')]];
-    return ['建てる', [...list.map(([k, d]) => h('div', { class: 'item' }, this.pic(k), h('div', {}, h('div', { class: 't' }, d.name), h('div', { class: 's' }, d.note), this.chips(d.cost)), h('div', { class: 'acts' }, h('button', { class: sim.can(me, d.cost) ? 'go' : '', onclick: () => this.beginTool(k) }, LINE.has(k) ? '引く' : '置く')))),
+    return ['建てる', [...list.map(([k, d]) => h('div', { class: 'item', 'data-k': k }, this.pic(k), h('div', {}, h('div', { class: 't' }, d.name), h('div', { class: 's' }, d.note), this.chips(d.cost)), h('div', { class: 'acts' }, h('button', { class: sim.can(me, d.cost) ? 'go' : '', onclick: () => this.beginTool(k) }, LINE.has(k) ? '引く' : '置く')))),
       ...(sim.w.m.length ? [h('div', { class: 'btns' }, h('button', { class: 'quiet', onclick: () => this.beginTool('erase') }, 'なぞって片付ける（材料は全部戻る）'))] : [])]];
   }
   techSheet(): [string, Node[]] {
@@ -216,16 +216,16 @@ class App {
       const clay = m.in!.clay || 0, out = m.out!.brick || 0, hc = sim.have(me, 'clay'), room = sim.room(m, 'clay'), busy = sim.busy(m), st = busy ? '焼いています' : out >= d.capOut! ? '焼けたレンガを取り出してください' : clay && !m.fuel ? '燃料がなくて止まっています' : !clay ? '粘土を入れてください' : '';
       const fuels = (Object.keys(FUEL) as Item[]).filter(i => sim.have(me, i) > 0);
       return [d.name, [h('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel ? 'badt' : '') }, st), h('div', { class: 'gauge live' }, h('i', {})), row('clay', '粘土', `${clay} / ${d.capIn}`), row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel! + (m.p! > 0 ? 1 : 0)}個ぶん`), row('brick', '焼けたレンガ', String(out)),
-        h('div', { class: 'btns' }, out ? h('button', { class: 'go', onclick: take('brick', 99) }, 'レンガを取り出す') : null, h('button', { class: out ? '' : 'go', disabled: !hc || room <= 0, onclick: put('clay', 99) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => h('button', { disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5) }, `${ITEMS[i].name}をくべる`)), fuels.length ? null : h('button', { disabled: true }, '燃料の枝か丸太がありません')), away]];
+        h('div', { class: 'btns' }, out ? h('button', { class: 'go', 'data-k': 'take', onclick: take('brick', 99) }, 'レンガを取り出す') : null, h('button', { class: out ? '' : 'go', 'data-k': 'clay', disabled: !hc || room <= 0, onclick: put('clay', 99) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => h('button', { 'data-k': i, disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5) }, `${ITEMS[i].name}をくべる`)), fuels.length ? null : h('button', { 'data-k': 'none', disabled: true }, '燃料の枝か丸太がありません')), away]];
     }
     if (d.kind === 'store') {
       const n = total(m.in), items = costList(m.in!), mine = costList(me.bag);
-      return [d.name, [h('div', { class: 'line' }, '入っている数', h('b', {}, `${n} / ${d.cap}`)), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * n) / d.cap!}%` })), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { onclick: take(i, 10) }, this.icon(i, 'big'), `${ITEMS[i].name} ${k}`))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
-        h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !mine.length || n >= d.cap!, onclick: () => { for (const [i, k] of mine) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), away].filter(Boolean)];
+      return [d.name, [h('div', { class: 'line' }, '入っている数', h('b', {}, `${n} / ${d.cap}`)), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * n) / d.cap!}%` })), items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 10) }, this.icon(i, 'big'), `${ITEMS[i].name} ${k}`))) : h('p', { class: 'msg' }, 'まだ空です。'), items.length ? h('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null!,
+        h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !mine.length || n >= d.cap!, onclick: () => { for (const [i, k] of costList(this.me.bag)) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), away].filter(Boolean)];
     }
     if (d.kind === 'site' && !m.done) {
       const needs = costList(d.needs!).filter(([i, n]) => (m.in![i] || 0) < n), ready = needs.filter(([i]) => sim.have(me, i) > 0);
-      return [d.name, [h('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...costList(d.needs!).map(([i, n]) => { const v = m.in![i] || 0; return h('div', {}, row(i, ITEMS[i].name, `${v} / ${n}`), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * v) / n}%` }))); }), h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of ready) this.s.send({ k: 'put', id: m.id, item: i, n: Math.min(n, 999) }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), away]];
+      return [d.name, [h('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...costList(d.needs!).map(([i, n]) => { const v = m.in![i] || 0; return h('div', {}, row(i, ITEMS[i].name, `${v} / ${n}`), h('div', { class: 'gauge' }, h('i', { style: `width:${(100 * v) / n}%` }))); }), h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of costList(d.needs!)) if (this.sim.have(this.me, i) > 0 && this.sim.room(this.sim.byId.get(m.id) || m, i) > 0) this.s.send({ k: 'put', id: m.id, item: i, n }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), away]];
     }
     if (d.kind === 'maker') {
       const out = m.out![d.item!] || 0, full = out >= d.capOut!, st = !rate ? '水車の力が届いていません。木の軸でつなぎます' : full ? 'いっぱいで止まっています。ベルトで倉庫へ運びます' : rate < 100 ? `力が足りず、${rate}%の速さで動いています` : '動いています';

@@ -529,11 +529,15 @@ class App {
             this.tickSheet(m);
             return;
         }
+        const same = !!sh.sig;
         sh.sig = sig;
-        const el = $('sheet'), old = el.querySelector('.body'), y = old ? old.scrollTop : 0;
+        const el = $('sheet');
         const [title, body] = sh.kind === 'craft' ? this.craftSheet() : sh.kind === 'build' ? this.buildSheet() : sh.kind === 'tech' ? this.techSheet() : sh.kind === 'menu' ? this.menuSheet() : this.machineSheet(m);
-        el.replaceChildren((0, dom_1.h)('div', { class: 'head' }, (0, dom_1.h)('h2', {}, title), (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), (0, dom_1.h)('div', { class: 'body' }, ...body));
-        el.querySelector('.body').scrollTop = y;
+        const next = (0, dom_1.h)('div', { class: 'body' }, ...body), old = el.querySelector('.body');
+        if (same && old && sh.kind !== 'menu')
+            (0, dom_1.morph)(old, next);
+        else
+            el.replaceChildren((0, dom_1.h)('div', { class: 'head' }, (0, dom_1.h)('h2', {}, title), (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.closeSheet() }, '閉じる')), next);
         this.tickSheet(m);
     }
     tickSheet(m) { const g = document.querySelector('#sheet .gauge.live i'); if (g && m) {
@@ -542,14 +546,14 @@ class App {
     } }
     craftSheet() {
         const sim = this.sim, me = this.me, list = Object.entries(data_1.RECIPES).filter(([k, r]) => sim.unlocked(k) && !(r.tool && me.tools[r.tool])), tools = Object.keys(me.tools);
-        return ['作る', [...list.reverse().map(([k, r]) => { const can = sim.can(me, r.cost), go = (n) => () => this.s.send({ k: 'craft', r: k, n }); return (0, dom_1.h)('div', { class: 'item' }, this.icon(r.item || r.tool, 'big'), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, r.name + (r.item ? `　${sim.have(me, r.item)}` : '')), (0, dom_1.h)('div', { class: 's' }, r.note), this.chips(r.cost)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { class: 'go', disabled: !can, onclick: go(1) }, '作る'), r.item ? (0, dom_1.h)('button', { disabled: !can, onclick: go(10) }, 'まとめて') : null)); }),
+        return ['作る', [...list.reverse().map(([k, r]) => { const can = sim.can(me, r.cost), go = (n) => () => this.s.send({ k: 'craft', r: k, n }); return (0, dom_1.h)('div', { class: 'item', 'data-k': k }, this.icon(r.item || r.tool, 'big'), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, r.name + (r.item ? `　${sim.have(me, r.item)}` : '')), (0, dom_1.h)('div', { class: 's' }, r.note), this.chips(r.cost)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { class: 'go', disabled: !can, onclick: go(1) }, '作る'), r.item ? (0, dom_1.h)('button', { disabled: !can, onclick: go(10) }, 'まとめて') : null)); }),
                 ...(list.length ? [] : [(0, dom_1.h)('p', { class: 'msg' }, 'まだ作れる物はありません。先に石ころを拾いましょう。')]), ...(tools.length ? [(0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', { class: 's' }, `持っている道具: ${tools.map(t => data_1.RECIPES[t].name).join('、')}`))] : [])]];
     }
     buildSheet() {
         const sim = this.sim, me = this.me, list = Object.entries(data_1.BUILDS).filter(([k]) => sim.unlocked(k)).reverse();
         if (!list.length)
             return ['建てる', [(0, dom_1.h)('p', { class: 'msg' }, 'まだ建てられる物はありません。上の目標を進めると増えます。')]];
-        return ['建てる', [...list.map(([k, d]) => (0, dom_1.h)('div', { class: 'item' }, this.pic(k), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, d.name), (0, dom_1.h)('div', { class: 's' }, d.note), this.chips(d.cost)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { class: sim.can(me, d.cost) ? 'go' : '', onclick: () => this.beginTool(k) }, data_1.LINE.has(k) ? '引く' : '置く')))),
+        return ['建てる', [...list.map(([k, d]) => (0, dom_1.h)('div', { class: 'item', 'data-k': k }, this.pic(k), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, d.name), (0, dom_1.h)('div', { class: 's' }, d.note), this.chips(d.cost)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { class: sim.can(me, d.cost) ? 'go' : '', onclick: () => this.beginTool(k) }, data_1.LINE.has(k) ? '引く' : '置く')))),
                 ...(sim.w.m.length ? [(0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'quiet', onclick: () => this.beginTool('erase') }, 'なぞって片付ける（材料は全部戻る）'))] : [])]];
     }
     techSheet() {
@@ -565,18 +569,19 @@ class App {
             const clay = m.in.clay || 0, out = m.out.brick || 0, hc = sim.have(me, 'clay'), room = sim.room(m, 'clay'), busy = sim.busy(m), st = busy ? '焼いています' : out >= d.capOut ? '焼けたレンガを取り出してください' : clay && !m.fuel ? '燃料がなくて止まっています' : !clay ? '粘土を入れてください' : '';
             const fuels = Object.keys(data_1.FUEL).filter(i => sim.have(me, i) > 0);
             return [d.name, [(0, dom_1.h)('p', { class: 'msg ' + (busy ? 'good' : clay && !m.fuel ? 'badt' : '') }, st), (0, dom_1.h)('div', { class: 'gauge live' }, (0, dom_1.h)('i', {})), row('clay', '粘土', `${clay} / ${d.capIn}`), row(m.b === 'fire' ? 'twig' : 'log', '燃料', `あと${m.fuel + (m.p > 0 ? 1 : 0)}個ぶん`), row('brick', '焼けたレンガ', String(out)),
-                    (0, dom_1.h)('div', { class: 'btns' }, out ? (0, dom_1.h)('button', { class: 'go', onclick: take('brick', 99) }, 'レンガを取り出す') : null, (0, dom_1.h)('button', { class: out ? '' : 'go', disabled: !hc || room <= 0, onclick: put('clay', 99) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => (0, dom_1.h)('button', { disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5) }, `${data_1.ITEMS[i].name}をくべる`)), fuels.length ? null : (0, dom_1.h)('button', { disabled: true }, '燃料の枝か丸太がありません')), away]];
+                    (0, dom_1.h)('div', { class: 'btns' }, out ? (0, dom_1.h)('button', { class: 'go', 'data-k': 'take', onclick: take('brick', 99) }, 'レンガを取り出す') : null, (0, dom_1.h)('button', { class: out ? '' : 'go', 'data-k': 'clay', disabled: !hc || room <= 0, onclick: put('clay', 99) }, hc ? `粘土を入れる（${Math.min(hc, Math.max(0, room))}）` : '粘土を持っていません'), ...fuels.map(i => (0, dom_1.h)('button', { 'data-k': i, disabled: sim.room(m, i) <= 0, onclick: put(i, m.b === 'fire' ? 2 : 5) }, `${data_1.ITEMS[i].name}をくべる`)), fuels.length ? null : (0, dom_1.h)('button', { 'data-k': 'none', disabled: true }, '燃料の枝か丸太がありません')), away]];
         }
         if (d.kind === 'store') {
             const n = (0, sim_1.total)(m.in), items = (0, sim_1.costList)(m.in), mine = (0, sim_1.costList)(me.bag);
-            return [d.name, [(0, dom_1.h)('div', { class: 'line' }, '入っている数', (0, dom_1.h)('b', {}, `${n} / ${d.cap}`)), (0, dom_1.h)('div', { class: 'gauge' }, (0, dom_1.h)('i', { style: `width:${(100 * n) / d.cap}%` })), items.length ? (0, dom_1.h)('div', { class: 'grid' }, ...items.map(([i, k]) => (0, dom_1.h)('button', { onclick: take(i, 10) }, this.icon(i, 'big'), `${data_1.ITEMS[i].name} ${k}`))) : (0, dom_1.h)('p', { class: 'msg' }, 'まだ空です。'), items.length ? (0, dom_1.h)('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null,
-                    (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', disabled: !mine.length || n >= d.cap, onclick: () => { for (const [i, k] of mine)
+            return [d.name, [(0, dom_1.h)('div', { class: 'line' }, '入っている数', (0, dom_1.h)('b', {}, `${n} / ${d.cap}`)), (0, dom_1.h)('div', { class: 'gauge' }, (0, dom_1.h)('i', { style: `width:${(100 * n) / d.cap}%` })), items.length ? (0, dom_1.h)('div', { class: 'grid' }, ...items.map(([i, k]) => (0, dom_1.h)('button', { 'data-k': i, onclick: take(i, 10) }, this.icon(i, 'big'), `${data_1.ITEMS[i].name} ${k}`))) : (0, dom_1.h)('p', { class: 'msg' }, 'まだ空です。'), items.length ? (0, dom_1.h)('p', { class: 'dim' }, '触ると10個ずつ取り出します。中の材料は、取り出さなくても作る時に使えます。') : null,
+                    (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', disabled: !mine.length || n >= d.cap, onclick: () => { for (const [i, k] of (0, sim_1.costList)(this.me.bag))
                             this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部しまう')), away].filter(Boolean)];
         }
         if (d.kind === 'site' && !m.done) {
             const needs = (0, sim_1.costList)(d.needs).filter(([i, n]) => (m.in[i] || 0) < n), ready = needs.filter(([i]) => sim.have(me, i) > 0);
-            return [d.name, [(0, dom_1.h)('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...(0, sim_1.costList)(d.needs).map(([i, n]) => { const v = m.in[i] || 0; return (0, dom_1.h)('div', {}, row(i, data_1.ITEMS[i].name, `${v} / ${n}`), (0, dom_1.h)('div', { class: 'gauge' }, (0, dom_1.h)('i', { style: `width:${(100 * v) / n}%` }))); }), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of ready)
-                            this.s.send({ k: 'put', id: m.id, item: i, n: Math.min(n, 999) }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), away]];
+            return [d.name, [(0, dom_1.h)('p', { class: 'msg' }, 'みんなで材料を運び込むと完成します。倉庫の中の材料も使えます。'), ...(0, sim_1.costList)(d.needs).map(([i, n]) => { const v = m.in[i] || 0; return (0, dom_1.h)('div', {}, row(i, data_1.ITEMS[i].name, `${v} / ${n}`), (0, dom_1.h)('div', { class: 'gauge' }, (0, dom_1.h)('i', { style: `width:${(100 * v) / n}%` }))); }), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', disabled: !ready.length, onclick: () => { for (const [i, n] of (0, sim_1.costList)(d.needs))
+                            if (this.sim.have(this.me, i) > 0 && this.sim.room(this.sim.byId.get(m.id) || m, i) > 0)
+                                this.s.send({ k: 'put', id: m.id, item: i, n }); } }, ready.length ? 'ある分を運び込む' : '運び込める材料がありません')), away]];
         }
         if (d.kind === 'maker') {
             const out = m.out[d.item] || 0, full = out >= d.capOut, st = !rate ? '水車の力が届いていません。木の軸でつなぎます' : full ? 'いっぱいで止まっています。ベルトで倉庫へ運びます' : rate < 100 ? `力が足りず、${rate}%の速さで動いています` : '動いています';
@@ -603,7 +608,7 @@ class App {
         const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
         return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
                 ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 f811f6b7`)]];
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 7c55a818`)]];
     }
     confirm(title, text, yes, f) { const c = this.cover((0, dom_1.h)('h2', {}, title), (0, dom_1.h)('p', {}, text), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
     showAway() { const a = this.s.awayInfo; if (!a)
@@ -2233,6 +2238,7 @@ function groundArt(mk, map, seed) {
 "app/dom.js"(require,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.h = h;
+exports.morph = morph;
 function h(tag, a = {}, ...kids) {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(a)) {
@@ -2249,6 +2255,35 @@ function h(tag, a = {}, ...kids) {
         if (c)
             e.append(c);
     return e;
+}
+// 中身が変わった所だけを書きかえる。作り直さないので、スクロールや押している途中のボタンが途切れない。
+// ボタンの働きは元のままなので、行の意味が変わる物には data-k で印を付ける
+function morph(a, b) {
+    for (const n of a.getAttributeNames())
+        if (!b.hasAttribute(n))
+            a.removeAttribute(n);
+    for (const n of b.getAttributeNames()) {
+        const v = b.getAttribute(n);
+        if (a.getAttribute(n) !== v)
+            a.setAttribute(n, v);
+    }
+    const x = [...a.childNodes], y = [...b.childNodes];
+    if (x.length !== y.length) {
+        a.replaceChildren(...y);
+        return;
+    }
+    x.forEach((p, i) => {
+        const q = y[i];
+        if (p.nodeType === 3 && q.nodeType === 3) {
+            if (p.nodeValue !== q.nodeValue)
+                p.nodeValue = q.nodeValue;
+            return;
+        }
+        if (p.nodeType === 1 && q.nodeType === 1 && p.tagName === q.tagName && p.getAttribute('data-k') === q.getAttribute('data-k'))
+            morph(p, q);
+        else
+            a.replaceChild(q, p);
+    });
 }
 
 },
