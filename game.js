@@ -493,7 +493,7 @@ class App {
         if (!cost)
             return null;
         if (sim.can(me, cost))
-            return g.make ? ['作る', () => this.s.send({ k: 'craft', r: g.make, n: 1 })] : ['置く', () => this.beginTool(g.build)];
+            return g.make ? ['作る', () => this.s.send({ k: 'craft', r: g.make, n: 1 })] : [data_1.LINE.has(g.build) ? '引く' : '置く', () => this.beginTool(g.build)];
         // 途中の部品が作れるなら、それを先に
         const step = (c, mult) => { for (const [i, n] of (0, sim_1.costList)(c)) {
             const need = n * mult - sim.have(me, i);
@@ -608,7 +608,7 @@ class App {
         const others = save_1.prefs.worlds().filter(w => w.id !== this.s.id);
         return ['設定', [(0, dom_1.h)('h2', {}, '友だちと遊ぶ'), ...friends, (0, dom_1.h)('p', { class: 'dim' }, this.s.shared ? '誰かが遊んでいる時に、招待リンクから入れます。全員が閉じている間も、機械は8時間まで働きます。' : '招待リンクを送ると、4人まで同じ世界で遊べます。'), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { this.closeSheet(); this.invite(); } }, this.s.shared ? '招待リンクを送る' : '友だちを招待する'), this.s.shared ? (0, dom_1.h)('button', { onclick: () => { const name = (0, dom_1.h)('input', { id: 'name', maxlength: '8' }); name.value = save_1.prefs.name; const c = this.cover((0, dom_1.h)('h2', {}, '名前を変える'), name, (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'go', onclick: () => { save_1.prefs.name = name.value.trim() || '名なし'; c.remove(); this.setName(); } }, '決定'))); } }, `名前: ${save_1.prefs.name}`) : null), (0, dom_1.h)('h2', {}, 'セーブ'), (0, dom_1.h)('p', { class: 'dim' }, `遊んだ時間 ${time(this.sim.w.play * 100)}。約20秒ごとと、画面を閉じる時に、この端末へ自動で保存します。`), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { onclick: () => { this.sync(true); this.toast(this.s.save() ? '保存しました' : '保存できませんでした。端末の空きを確かめてください'); } }, '今すぐ保存'), (0, dom_1.h)('button', { onclick: () => { this.v.k = this.zoom0(); save_1.prefs.zoom = 0; this.closeSheet(); } }, '大きさを元に戻す')), (0, dom_1.h)('p', { class: 'dim' }, '2本の指で広げると大きく、つまむと小さく見えます。'), (0, dom_1.h)('h2', {}, '前のセーブ'), slots,
                 ...(others.length ? [(0, dom_1.h)('h2', {}, 'ほかの世界'), ...others.map(w => (0, dom_1.h)('div', { class: 'item' }, (0, dom_1.h)('span', {}), (0, dom_1.h)('div', {}, (0, dom_1.h)('div', { class: 't' }, w.shared ? '友だちとの世界' : '1人の世界'), (0, dom_1.h)('div', { class: 's' }, `遊んだ時間 ${time(w.play * 100)}、最後は${new Date(w.at).toLocaleDateString('ja-JP')}`)), (0, dom_1.h)('div', { class: 'acts' }, (0, dom_1.h)('button', { onclick: () => { this.s.save(); save_1.prefs.last = w.id; location.reload(); } }, '開く'))))] : []),
-                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 7c55a818`)]];
+                (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => this.confirm('新しい世界を始めますか？', '最初から始まります。今の世界は「ほかの世界」から開けます。', '始める', () => { this.closeSheet(); this.s.save(); this.party?.stop(); this.begin((0, save_1.rid)(16), (0, sim_1.newWorld)(7), 1); save_1.prefs.last = this.s.id; this.s.save(); }) }, '新しい世界を始める')), (0, dom_1.h)('p', { class: 'dim' }, `${config_1.APP_NAME} 試作 版 6503a538`)]];
     }
     confirm(title, text, yes, f) { const c = this.cover((0, dom_1.h)('h2', {}, title), (0, dom_1.h)('p', {}, text), (0, dom_1.h)('div', { class: 'btns' }, (0, dom_1.h)('button', { class: 'warn', onclick: () => { c.remove(); f(); } }, yes), (0, dom_1.h)('button', { class: 'quiet', onclick: () => c.remove() }, 'やめる'))); }
     showAway() { const a = this.s.awayInfo; if (!a)
@@ -2592,13 +2592,23 @@ class Renderer {
     mark(m, X, Y, v, time, topCss) {
         const g = this.g, k = v.k, px = X(m.x), py = Y(m.y), pad = 30 * v.dpr, top = topCss * v.dpr, bot = 150 * v.dpr, bob = Math.round((Math.sin(time * 5) + 1) * 2) * k;
         const inside = px > pad && px < v.w - pad && py > top && py < v.h - bot, r = 5 * k;
-        const tri = (a, x, y, z) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, z); g.lineTo(-z * .9, -z * .6); g.lineTo(z * .9, -z * .6); g.closePath(); g.lineWidth = 2.5 * k; g.lineJoin = 'round'; g.strokeStyle = '#2b2433'; g.stroke(); g.fillStyle = '#ffd75e'; g.fill(); g.restore(); };
+        const tri = (a, x, y, z, far = false) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); if (far) {
+            g.moveTo(0, z * 1.25);
+            g.lineTo(-z * .85, -z * .75);
+            g.lineTo(0, -z * .25);
+            g.lineTo(z * .85, -z * .75);
+        }
+        else {
+            g.moveTo(0, z);
+            g.lineTo(-z * .9, -z * .6);
+            g.lineTo(z * .9, -z * .6);
+        } g.closePath(); g.lineWidth = 2.5 * k; g.lineJoin = 'round'; g.strokeStyle = '#2b2433'; g.stroke(); g.fillStyle = '#ffd75e'; g.fill(); g.restore(); };
         if (inside) {
             tri(0, px, py - (m.big ? 30 : 16) * k - bob, r);
             return;
         }
         const cx = v.w / 2, cy = (top + v.h - bot) / 2, a = Math.atan2(py - cy, px - cx), sx = (v.w / 2 - pad) / Math.abs(Math.cos(a) || 1e-6), sy = ((v.h - bot - top) / 2) / Math.abs(Math.sin(a) || 1e-6), q = Math.min(sx, sy) - bob;
-        tri(a - Math.PI / 2, cx + Math.cos(a) * q, cy + Math.sin(a) * q, r * 1.6);
+        tri(a - Math.PI / 2, cx + Math.cos(a) * q, cy + Math.sin(a) * q, r * 1.6, true);
     }
 }
 exports.Renderer = Renderer;

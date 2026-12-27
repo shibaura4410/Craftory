@@ -114,9 +114,9 @@ export class Renderer {
   mark(m: { x: number; y: number; big?: boolean }, X: (n: number) => number, Y: (n: number) => number, v: View, time: number, topCss: number) {
     const g = this.g, k = v.k, px = X(m.x), py = Y(m.y), pad = 30 * v.dpr, top = topCss * v.dpr, bot = 150 * v.dpr, bob = Math.round((Math.sin(time * 5) + 1) * 2) * k;
     const inside = px > pad && px < v.w - pad && py > top && py < v.h - bot, r = 5 * k;
-    const tri = (a: number, x: number, y: number, z: number) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, z); g.lineTo(-z * .9, -z * .6); g.lineTo(z * .9, -z * .6); g.closePath(); g.lineWidth = 2.5 * k; g.lineJoin = 'round'; g.strokeStyle = '#2b2433'; g.stroke(); g.fillStyle = '#ffd75e'; g.fill(); g.restore(); };
+    const tri = (a: number, x: number, y: number, z: number, far = false) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); if (far) { g.moveTo(0, z * 1.25); g.lineTo(-z * .85, -z * .75); g.lineTo(0, -z * .25); g.lineTo(z * .85, -z * .75); } else { g.moveTo(0, z); g.lineTo(-z * .9, -z * .6); g.lineTo(z * .9, -z * .6); } g.closePath(); g.lineWidth = 2.5 * k; g.lineJoin = 'round'; g.strokeStyle = '#2b2433'; g.stroke(); g.fillStyle = '#ffd75e'; g.fill(); g.restore(); };
     if (inside) { tri(0, px, py - (m.big ? 30 : 16) * k - bob, r); return; }
     const cx = v.w / 2, cy = (top + v.h - bot) / 2, a = Math.atan2(py - cy, px - cx), sx = (v.w / 2 - pad) / Math.abs(Math.cos(a) || 1e-6), sy = ((v.h - bot - top) / 2) / Math.abs(Math.sin(a) || 1e-6), q = Math.min(sx, sy) - bob;
-    tri(a - Math.PI / 2, cx + Math.cos(a) * q, cy + Math.sin(a) * q, r * 1.6);
+    tri(a - Math.PI / 2, cx + Math.cos(a) * q, cy + Math.sin(a) * q, r * 1.6, true);
   }
 }

@@ -177,7 +177,7 @@ class App {
   // 上の帯のボタン。今すぐできる次の一歩だけを出す
   goalAct(g: (typeof GOALS)[number], cost: Cost | null, site?: Machine): [string, () => void] | null {
     const sim = this.sim, me = this.me; if (site) return ['運び込む', () => this.w.open(site.id)];
-    if (!cost) return null; if (sim.can(me, cost)) return g.make ? ['作る', () => this.s.send({ k: 'craft', r: g.make!, n: 1 })] : ['置く', () => this.beginTool(g.build!)];
+    if (!cost) return null; if (sim.can(me, cost)) return g.make ? ['作る', () => this.s.send({ k: 'craft', r: g.make!, n: 1 })] : [LINE.has(g.build!) ? '引く' : '置く', () => this.beginTool(g.build!)];
     // 途中の部品が作れるなら、それを先に
     const step = (c: Cost, mult: number): [string, number] | null => { for (const [i, n] of costList(c)) { const need = n * mult - sim.have(me, i); if (need <= 0) continue; const id = Object.keys(RECIPES).find(k => RECIPES[k].item === i); if (!id || !sim.unlocked(id)) continue; const r = RECIPES[id], t = Math.ceil(need / r.n!); const deep = step(r.cost, t); if (deep) return deep; if (sim.can(me, r.cost)) return [id, t]; } return null; };
     const st = step(cost, g.build && LINE.has(g.build) ? 4 : 1); return st ? [`${RECIPES[st[0]].name}を作る`, () => this.s.send({ k: 'craft', r: st[0], n: st[1] })] : null;
