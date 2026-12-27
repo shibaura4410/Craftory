@@ -307,7 +307,7 @@ class App {
       const load = m.r === 'load', l = sim.lines.get(m.id), box = (load ? m.in : m.out)!, items = costList(box), from = load ? 0 : sim.w.m.filter(q => sim.lines.get(q.id)?.to === m.id).length, mine = costList(me.bag).some(([i]) => sim.room(m, i) > 0);
       const st = load ? (!l ? '線路が、降ろす駅までつながっていません' : m.s === 1 ? '機関車が荷物を運んでいます' : m.s === 2 ? '機関車が帰ってきます' : total(m.c) ? '荷物を積んでいます' : '荷物が届くのを待っています') : from ? 'つながっています。届いた物を、となりの倉庫や機械に入れます' : '線路が、積む駅までつながっていません';
       return [name, [h('div', { class: 'tabs' }, ...([['load', '積む駅'], ['drop', '降ろす駅']] as const).map(([k, t]) => h('button', { 'data-k': 's-' + k, class: m.r === k ? 'go' : 'quiet', onclick: () => this.s.send({ k: 'set', id: m.id, r: k }) }, t))), h('p', { class: 'msg ' + (l || from ? 'good' : 'badt') }, st), load ? h('div', { class: 'gauge live' }, h('i', {})) : null!,
-        load ? h('div', { class: 'line' }, '機関車の荷物', h('b', {}, `${num(total(m.c))} / ${num(d.cap!)}`)) : null!, items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 9999) }, this.icon(i), h('span', {}, ITEMS[i].name, h('b', {}, num(k)))))) : h('p', { class: 'dim' }, load ? '採掘機やベルトをくっつけると、荷物が集まります。' : 'まだ何も届いていません。'),
+        load ? h('div', { class: 'line' }, '機関車の荷物', h('b', {}, `${num(total(m.c))} / ${num(d.cap!)}`)) : null!, items.length ? h('div', { class: 'grid' }, ...items.map(([i, k]) => h('button', { 'data-k': i, onclick: take(i, 9999) }, this.icon(i), h('span', {}, ITEMS[i].name, h('b', {}, num(k)))))) : h('p', { class: 'dim' }, load ? '採掘機やベルトをくっつけると、荷物が集まります。' : '今は空です。'),
         load ? h('div', { class: 'btns' }, h('button', { class: 'go', disabled: !mine, onclick: () => { for (const [i, k] of costList(this.me.bag)) this.s.send({ k: 'put', id: m.id, item: i, n: k }); } }, '持ち物を全部のせる')) : null!, ...up].filter(Boolean)];
     }
     if (d.kind === 'maker') {
@@ -336,7 +336,7 @@ class App {
     const st = this.sim.w.stats, chip = (i: string, t: string) => h('span', { class: 'chip' }, this.icon(i), t), stone = chip('stone', `機械が割った石 ${num(st['auto.stone'] || 0)}`), iron = chip('iron', `作った鉄 ${num(st['got.iron'] || 0)}`);
     const [title, text, chips, next] = ({
       big: ['大水車が回り始めました！', '何も持っていなかった所から、川の力で動く工場ができました。次は、装置を触って強化できます。', [stone], '大水車には、機械を10台つなげます。'],
-      blast: ['大きな製鉄炉に火が入りました！', '石ころを拾う所から始めて、鉄をたくさん作れる工場になりました。次は、地面の下の黒い石を探します。', [stone, iron], '木の軸で水車の力を届け、鉄鉱石と木炭を入れると動きます。'],
+      blast: ['製鉄炉に火が入りました！', '石ころを拾う所から始めて、鉄をたくさん作れる工場になりました。次は、地面の下の黒い石を探します。', [stone, iron], '木の軸で水車の力を届け、鉄鉱石と木炭を入れると動きます。'],
       works: ['蒸気の工場が動き始めました！', '川のない所でも、石炭と水で工場が動くようになりました。今の試作の目標は、これで全部です。', [chip('coal', `機械が掘った石炭 ${num(st['auto.coal'] || 0)}`), chip('part', `鉄道で運んだ荷物 ${num(st['rail.moved'] || 0)}`), iron], '蒸気機関の力を届け、鉄と青銅を入れると、部品とパイプを作り続けます。このまま工場を広げて遊べます。'],
     } as Record<string, [string, string, HTMLElement[], string]>)[id];
     const c = this.cover(h('h2', {}, title), h('p', {}, text), h('div', { class: 'chips' }, h('span', { class: 'chip' }, `遊んだ時間 ${time(this.sim.w.play * 100)}`), ...chips), h('p', { class: 'dim' }, next), h('div', { class: 'btns' }, h('button', { class: 'go', onclick: () => c.remove() }, '続けて遊ぶ')));
@@ -349,7 +349,7 @@ class App {
     this.closeSheet(); this.closeChat(); this.w.stop(); this.stick = null; this.mapOn = true; this.snd.play('open'); const el = $('map'), c = mk(this.atlas.size, this.atlas.size); this.mapBox = c; c.className = 'atlas';
     c.addEventListener('click', e => { const r = c.getBoundingClientRect(); this.goTo(Math.floor(((e.clientX - r.left) / r.width) * W), Math.floor(((e.clientY - r.top) / r.height) * H)); });
     const key = (color: string, t: string) => h('span', {}, h('i', { style: `background:${color}` }), t), C = this.atlas.key;
-    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, '地図'), h('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), h('div', { class: 'frame' }, c), h('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, this.mark ? key(C.goal, '次に行く所') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.coal, '石炭'), this.sim.unlocked('rail') ? key('#f1f4fb', '線路') : null, key(C.rock, '石'), key(C.clay, '粘土')), h('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
+    el.replaceChildren(h('div', { class: 'head' }, h('h2', {}, '地図'), h('button', { class: 'quiet', onclick: () => this.closeMap() }, '閉じる')), h('div', { class: 'frame' }, c), h('div', { class: 'keys' }, key(C.me, '自分'), this.party && this.party.count > 1 ? key(C.mate, '友だち') : null, this.mark ? key(C.goal, '次に行く所') : null, key(C.mach, '装置'), key(C.copper, '銅鉱石'), key(C.tin, 'すず鉱石'), key(C.iron, '鉄鉱石'), key(C.coal, '石炭'), this.sim.unlocked('rail') ? key(C.rail, '線路') : null, key(C.rock, '石'), key(C.clay, '粘土')), h('p', { class: 'dim' }, '行きたい所を触ると、そこまで歩きます。'));
     el.hidden = false; this.drawMap();
   }
   closeMap() { if (!this.mapOn) return; this.mapOn = false; this.mapBox = null; $('map').hidden = true; $('map').replaceChildren(); }
