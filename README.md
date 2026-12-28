@@ -14,6 +14,8 @@
 
 絵はすべて `src/app/art.ts` の中で描き、音と曲はすべて `src/app/synth.ts` の中で計算して作っています。素材ファイルは使っていません。
 
+ベルトには、分岐、仕分け、地下ベルト、倉庫の出口があります。なぞった線を部品に直すのは `src/core/path.ts` の `planBelt`、置けるかを決めるのは `src/core/sim.ts` の `lay` です。
+
 ## 作り直しとテスト
 
 TypeScript（`tsc`）とNode 22が必要です。

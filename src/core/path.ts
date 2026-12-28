@@ -1,7 +1,8 @@
 // 軸やベルトの「おすすめの線」と「おすすめの場所」を探す
-import { BUILDS, DRY, ORE, T } from './data';
+import { BELTS, BUILDS, DRY, ORE, T } from './data';
+import type { Item } from './data';
 import { at, H, inMap, OFF, W } from './map';
-import { CUT, drains, itemOf, Machine, Sim } from './sim';
+import { CUT, drains, DX, DY, itemOf, Machine, Sim } from './sim';
 
 const RIVER = 34 + OFF;
 export type Tile = [number, number, number];
@@ -25,13 +26,53 @@ export function linePath(s: Sim, b: string, from: Machine[], to: Machine, trees 
 }
 // 積む駅と、そこからもう引いてある線路
 function joinedRails(s: Sim, load: Machine[]) { const out = [...load], seen = new Set(load.map(m => m.id)); for (let h = 0; h < out.length; h++) for (const [x, y] of s.around(out[h])) { const n = s.machineAt(x, y); if (n && n.b === 'rail' && !seen.has(n.id)) { seen.add(n.id); out.push(n); } } return out; }
+// ベルトの線。ふさがれた所は、3マスまで地下をくぐる。くぐる前と後は、まっすぐに進む
+export function tunnelPath(s: Sim, from: Machine[], to: Machine): Tile[] | null {
+  const free = (x: number, y: number) => inMap(x, y) && !s.blocked('belt', x, y), ends = new Map(s.around(to).map(c => [at(c[0], c[1]), (c[2] + 2) % 4])), HOP = BUILDS.under.reach!, best = new Map<number, number>(), prev = new Map<number, number>(), bucket: number[][] = [];
+  const put = (i: number, f: number, cost: number, p: number) => { const k = i * 5 + f; if (cost > 90 || (best.has(k) && best.get(k)! <= cost)) return; best.set(k, cost); prev.set(k, p); (bucket[cost] ||= []).push(k); };
+  for (const f of from) for (const [x, y] of s.around(f)) if (free(x, y)) put(at(x, y), 4, 0, -1);
+  for (let c = 0; c < bucket.length; c++) for (const k of bucket[c] || []) {
+    if (best.get(k) !== c) continue; const i = (k / 5) | 0, f = k % 5, x = i % W, y = (i / W) | 0;
+    if (ends.has(i) && (f === 4 || ends.get(i) === f)) {
+      const list: number[] = []; for (let q = k; q >= 0; q = prev.get(q)!) list.unshift((q / 5) | 0); const p: [number, number][] = [];
+      for (const q of list) { const a = q % W, b = (q / W) | 0; while (p.length) { const [u, v] = p[p.length - 1]; if (Math.abs(u - a) + Math.abs(v - b) <= 1) break; p.push([u + Math.sign(a - u), v + Math.sign(b - v)]); } p.push([a, b]); }
+      return p.map(([a, b], n) => [a, b, p[n + 1] ? dirOf(a, b, p[n + 1][0], p[n + 1][1]) : ends.get(i)!]);
+    }
+    for (let d = 0; d < 4; d++) { if (f !== 4 && f !== d) continue; const nx = x + DX[d], ny = y + DY[d]; if (free(nx, ny)) { put(at(nx, ny), 4, c + 1, k); continue; } for (let g = 2; g <= HOP + 1; g++) { const a = x + DX[d] * g, b = y + DY[d] * g; if (!inMap(a, b)) break; if (free(a, b)) { put(at(a, b), d, c + g + 4, k); break; } } }
+  }
+  return null;
+}
+// なぞった線を、ベルトの部品に分ける。ほかの物と交わる所は地下にし、流れているベルトの途中から出る線は分岐にする
+export function planBelt(s: Sim, path: Tile[]): { t: Tile[]; why: string; at: number; split: boolean; under: number } {
+  const n = path.length, m = path.map(q => s.machineAt(q[0], q[1])), inD = (i: number) => path[i ? i - 1 : 0][2], can = s.unlocked('under'), out: Tile[] = [], res = { t: out, why: '', at: -1, split: false, under: 0 };
+  const wall = (i: number) => { const o = m[i], d = path[i][2]; if (!o) { const t = s.map.terr[at(path[i][0], path[i][1])]; return t === T.water || t === T.shallow; } if (o.b === 'belt') return i > 0 && i < n - 1 && inD(i) === d && o.d % 2 !== d % 2; return o.b !== 'split' && o.b !== 'sort'; };
+  const stop = (why: string, i: number) => { if (!res.why) { res.why = why; res.at = i; } };
+  for (let i = 0; i < n; i++) {
+    const [x, y, d] = path[i], o = m[i];
+    if (i + 1 < n && can && wall(i + 1) && !wall(i)) {
+      let j = i + 1; while (j < n && (wall(j) || (j + 1 < n && wall(j + 1)))) j++;
+      if (j < n) { let ok = true; for (let k = i; k < j; k++) if (path[k][2] !== d) ok = false; if (path[j][2] !== d || !ok) stop('くぐる前と後は、まっすぐに引きます', i); else if (o && o.b !== 'belt') stop('分岐や仕分けのすぐとなりからは、くぐれません', i); else { out.push([x, y, 4 + d], [path[j][0], path[j][1], 8 + d]); res.under++; i = j; continue; } }
+      else stop('くぐった先に、出口を置く場所がありません', i);
+    }
+    if (o && o.b === 'belt' && n > 1) {
+      if (i === 0 && !m[1] && s.unlocked('split') && o.d % 2 !== d % 2) { const f = s.machineAt(x + DX[o.d], y + DY[o.d]); if (f && (BELTS.has(f.b) ? s.flows(o, f, o.d) : !!f.in)) { out.push([x, y, 16 + d]); res.split = true; continue; } }
+      if (i === n - 1 && !m[i - 1] && o.d !== (d + 2) % 4) continue; // ほかのベルトの横に合流する
+    }
+    out.push([x, y, d]);
+  }
+  return res;
+}
 const soft = (m: Machine) => m.b !== 'fire' && (BUILDS[m.b].kind === 'burner' || BUILDS[m.b].kind === 'smelt'); // 機械の次に、かまどや炉をつなぐ
+const near = (l: Machine[], a: Machine) => l.map(m => [Math.hypot(m.x - a.x, m.y - a.y), m] as [number, Machine]).sort((p, q) => p[0] - q[0]).map(q => q[1]);
+// 今いっぱいかどうかに関わらず、その素材を使う機械か
+export function accepts(s: Sim, m: Machine, it: Item) { return s.room({ ...m, in: {}, fuel: 0 }, it) > 0; }
 export function suggestLine(s: Sim, b: string, only?: Machine): Tile[] | null {
   let best: Tile[] | null = null; const tryIt = (a: Machine[], c: Machine, trees = false) => { const p = linePath(s, b, a, c, trees); if (p && p.length < (b === 'rail' ? 160 : 40) && (!best || p.length < best.length)) best = p; };
   if (b === 'shaft') { const dst = only ? [only] : s.w.m.filter(m => drains(BUILDS[m.b]) && !(s.netInfo.get(m.id)?.have)); for (const c of dst.slice(0, 8)) { const spare = (n: number) => s.w.m.filter(m => { const q = s.isPower(m) && s.netInfo.get(m.id); return !!q && q.have > 0 && q.have - q.use >= n; }); tryIt(spare(BUILDS[c.b].power || 1), c); if (!only && !best) tryIt(spare(-1e9), c); } }
   if (b === 'pipe') { const near = s.w.m.filter(m => m.b === 'pump' || m.b === 'pipe' || (m.b === 'engine' && s.wet.has(m.id))); for (const c of (only ? [only] : s.w.m.filter(m => m.b === 'engine' && !s.wet.has(m.id))).slice(0, 4)) tryIt(near, c); }
   if (b === 'rail') { const st = s.w.m.filter(m => m.b === 'station'), load = st.filter(m => m.r === 'load' && !s.lines.has(m.id)), drop = st.filter(m => m.r === 'drop'); const from = joinedRails(s, load); for (const trees of [false, true]) if (!best) for (const c of drop.slice(0, 4)) tryIt(from, c, trees); } // 森でふさがれていたら、切る木がわかるように通す
-  if (b === 'belt') { const src = s.w.m.filter(m => (BUILDS[m.b].kind === 'maker' || soft(m)) && !s.around(m).some(([x, y, side]) => { const n = s.machineAt(x, y); return !!n && (n.b === 'store' || (n.b === 'belt' && n.d !== (side + 2) % 4)); })), dst = s.w.m.filter(m => m.b === 'store'); for (const late of [false, true]) if (!best) for (const a of src.filter(m => soft(m) === late).slice(0, 8)) for (const c of dst.slice(0, 8)) tryIt([a], c); }
+  if (b === 'belt' && only) { const it = only.r as never, dst = s.w.m.filter(m => m.id !== only.id && m.b !== 'store' && !BELTS.has(m.b) && !!m.in && (!it || accepts(s, m, it))); for (const c of near(dst, only).slice(0, 6)) tryIt([only], c); if (!best && s.unlocked('under')) for (const c of near(dst, only).slice(0, 3)) { const p = tunnelPath(s, [only], c); if (p && (!best || p.length < (best as Tile[]).length)) best = p; } return best; }
+  if (b === 'belt') { const src = s.w.m.filter(m => (BUILDS[m.b].kind === 'maker' || soft(m)) && !s.around(m).some(([x, y, side]) => { const n = s.machineAt(x, y); return !!n && (n.b === 'store' || (n.b === 'belt' && n.d !== (side + 2) % 4) || (BELTS.has(n.b) && n.b !== 'belt' && n.b !== 'outlet')); })), dst = s.w.m.filter(m => m.b === 'store'); for (const late of [false, true]) if (!best) for (const a of src.filter(m => soft(m) === late).slice(0, 8)) for (const c of dst.slice(0, 8)) tryIt([a], c); if (!best && s.unlocked('under')) for (const a of [...src.filter(m => !soft(m)), ...src.filter(soft)].slice(0, 6)) { for (const c of near(dst, a).slice(0, 2)) { const p = tunnelPath(s, [a], c); if (p && p.length < 40 && (!best || p.length < (best as Tile[]).length)) best = p; } if (best) break; } }
   return best;
 }
 export function suggestSpot(s: Sim, b: string, px: number, py: number): [number, number] | null {
@@ -39,6 +80,9 @@ export function suggestSpot(s: Sim, b: string, px: number, py: number): [number,
   const mk = (f: (m: Machine) => boolean) => s.w.m.filter(f).map(m => [m.x + .5, m.y + .5] as [number, number]);
   let near: [number, number][] = [];
   if (b === 'engine') { near = mk(m => m.b === 'pump'); if (near.length) { px = near[near.length - 1][0]; py = near[near.length - 1][1]; near = []; pts[0] = [px, py, 1]; } }
+  if (b === 'split' || b === 'sort') return null; // どのベルトの上かは、自分で選ぶ
+  if (b === 'outlet') { // 倉庫のとなりで、材料を使う機械に近い所
+    let best: [number, number] | null = null, bs = 1e9; const use = s.w.m.filter(m => BUILDS[m.b].kind === 'smelt' || BUILDS[m.b].kind === 'burner'); for (const m of s.w.m) if (m.b === 'store') for (const [x, y] of s.around(m)) { if (s.blocked(b, x, y)) continue; const open = [0, 1, 2, 3].filter(d => inMap(x + DX[d], y + DY[d]) && !s.grid[at(x + DX[d], y + DY[d])]).length, v = (open ? 0 : 30) - open + Math.hypot(x - px, y - py) * .3 + (use.length ? Math.min(...use.map(q => Math.hypot(q.x + .5 - x, q.y + .5 - y))) : 0); if (v < bs) { bs = v; best = [x, y]; } } return best; }
   if (b === 'station') { // 1つ目は採掘機の横、2つ目は大きな製鉄炉か倉庫の横
     const n = s.w.m.reduce((q, m) => q + (m.b !== 'station' ? 0 : m.r === 'load' ? 1 : -1), 0), to = n > 0 ? s.w.m.find(m => m.b === 'store') : [...s.w.m].reverse().find(m => m.b === 'deep') || [...s.w.m].reverse().find(m => m.b === 'miner'); if (to) return (n > 0 ? beside(s, b, to, px, py, reach(s)) : null) || beside(s, b, to, px, py, null); }
   if (b === 'wheel') { near = mk(m => drains(BUILDS[m.b]) && !(s.netInfo.get(m.id)?.have)); if (!near.length) { let bd = 1e9, c: [number, number] | null = null; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (s.map.terr[at(x, y)] === T.rock) { const q = Math.hypot(x - px, y - py) + Math.abs(x - RIVER); if (q < bd) { bd = q; c = [x, y]; } } if (c) near = [c]; } }

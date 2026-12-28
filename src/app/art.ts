@@ -208,9 +208,23 @@ export function makeArt(mk: Mk): Art {
   });
   // 右向きのベルト。回して使う。曲がり角は手前(左)ではなく上か下から来る形
   for (const [lv, hi, lo] of [['', '#c99657', '#a4753f'], ['@2', st, sd], ['@3', gd, rd]]) for (let k = 0; k < 4; k++) {
-    s['belt' + k + lv] = draw(mk, 16, 16, p => { p(0, 1, 16, 14, K); p(0, 2, 16, 12, '#6f5238'); p(0, 2, 16, 1, hi); p(0, 13, 16, 1, lo); for (let i = -1; i < 3; i++) { const x = i * 8 + k * 2; for (let j = 0; j < 4; j++) for (const [yy] of [[4 + j], [11 - j]]) { const xx = x + j; if (xx >= 0 && xx < 16) p(xx, yy, 2 - (xx === 15 ? 1 : 0), 1, '#ab8760'); } } });
-    s['bend' + k + lv] = draw(mk, 16, 16, (p, g) => { p(1, 1, 15, 14, K); p(1, 0, 14, 2, K); p(2, 2, 14, 12, '#6f5238'); p(2, 0, 12, 3, '#6f5238'); p(2, 0, 1, 14, hi); p(2, 13, 14, 1, lo); p(13, 0, 1, 2, lo); p(14, 2, 2, 1, hi); const q = [[7, 1], [7, 5], [8, 8], [11, 8]]; const [x, y] = q[k]; p(x, y, 3, 2, '#ab8760'); void g; });
+    // 山形の印は、流れる先へ動く。曲がり角では、弧にそって動く
+    const MARK = '#dcb67f', chev = (u: number, v: number) => Math.abs(v) < 4 && ((((u + Math.abs(v) - 3 - 2 * k) % 8) + 8) % 8) < 2;
+    s['belt' + k + lv] = draw(mk, 16, 16, p => { p(0, 1, 16, 14, K); p(0, 2, 16, 12, '#6f5238'); p(0, 2, 16, 1, hi); p(0, 13, 16, 1, lo); for (let y = 3; y < 13; y++) for (let x = 0; x < 16; x++) if (chev(x, y - 7.5)) p(x, y, 1, 1, MARK); });
+    s['bend' + k + lv] = draw(mk, 16, 16, p => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const a = x + .5 - 16, b = y + .5, r = Math.hypot(a, b); if (r > 15 || r < 1) continue; const u = ((Math.PI - Math.atan2(b, a)) / (Math.PI / 2)) * 16, c = r > 14 || r < 2 ? K : r > 13 ? (u < 8 ? hi : lo) : r < 3 ? (u < 8 ? lo : hi) : chev(u - .5, r - 8) ? MARK : '#6f5238'; p(x, y, 1, 1, c); } });
+    if (k) continue;
+    // 横から合流する口。上から来る形
+    s['join' + lv] = draw(mk, 16, 5, p => { p(1, 0, 14, 4, K); p(2, 0, 12, 5, '#6f5238'); p(2, 0, 1, 3, hi); p(13, 0, 1, 3, lo); for (const [x, y] of [[5, 0], [6, 1], [7, 2], [8, 2], [9, 1], [10, 0]]) p(x, y, 1, 2, MARK); });
+    const frame = (p: P, c: string) => { p(1, 0, 14, 16, K); p(0, 1, 16, 14, K); p(1, 1, 14, 14, c); p(1, 1, 14, 1, hi); p(1, 14, 14, 1, lo); };
+    s['split' + lv] = draw(mk, 16, 16, p => { frame(p, '#8a5f36'); p(3, 3, 10, 10, '#6f5238'); for (let i = 0; i < 3; i++) { p(8 - 1 - i, 2 + i, 2 + 2 * i, 1, '#ffd75e'); p(8 - 1 - i, 13 - i, 2 + 2 * i, 1, '#ffd75e'); p(2 + i, 8 - 1 - i, 1, 2 + 2 * i, '#ffd75e'); p(13 - i, 8 - 1 - i, 1, 2 + 2 * i, '#ffd75e'); } box(p, 6, 6, 4, 4, '#c4963a'); });
+    s['sort' + lv] = draw(mk, 16, 16, p => { frame(p, '#3f6f9a'); p(2, 2, 12, 12, '#2f5478'); p(3, 3, 10, 10, '#fff7df'); for (const [x, y] of [[1, 7], [13, 7], [7, 1], [7, 13]]) p(x, y, 2, 2, '#ffd75e'); });
+    s['outlet' + lv] = draw(mk, 16, 16, p => { frame(p, '#b5814a'); p(2, 2, 12, 12, '#6b4426'); p(3, 3, 10, 10, '#fff7df'); for (const x of [1, 13]) for (const y of [1, 13]) p(x, y, 2, 2, '#c9ccd2'); });
+    // 地下ベルト。右へ流れる向き。穴の上に、屋根を重ねて描く
+    s['under' + lv] = draw(mk, 16, 16, p => { p(0, 1, 16, 14, K); p(0, 2, 16, 12, '#6f5238'); p(0, 2, 16, 1, hi); p(0, 13, 16, 1, lo); for (let y = 3; y < 13; y++) for (let x = 0; x < 9; x++) if (chev(x, y - 7.5)) p(x, y, 1, 1, MARK); p(9, 2, 7, 12, '#1f1a26'); });
+    s['hoodin' + lv] = draw(mk, 16, 16, p => { p(9, 0, 7, 16, K); p(10, 1, 6, 14, '#8a8f99'); p(10, 1, 6, 2, '#c9ccd2'); p(10, 13, 6, 2, '#5f646e'); p(10, 1, 1, 14, hi); for (let i = 0; i < 3; i++) p(12 + i, 5 + i, 1, 6 - 2 * i, '#ffd75e'); });
+    s['hoodout' + lv] = draw(mk, 16, 16, p => { p(0, 0, 7, 16, K); p(0, 1, 6, 14, '#8a8f99'); p(0, 1, 6, 2, '#c9ccd2'); p(0, 13, 6, 2, '#5f646e'); p(5, 1, 1, 14, hi); for (let i = 0; i < 3; i++) p(1 + i, 5 + i, 1, 6 - 2 * i, '#ffd75e'); });
   }
+  s.hoodpic = draw(mk, 16, 16, (p, g) => { void p; g.drawImage(s.under.c, 0, 0); g.drawImage(s.hoodin.c, 0, 0); });
   s.bridge = draw(mk, 16, 16, p => { p(0, 0, 16, 16, '#6b4426'); for (let y = 0; y < 16; y += 4) { p(0, y, 16, 3, '#b5814a'); p(0, y, 16, 1, '#d3a468'); p(1, y + 1, 1, 1, K); p(14, y + 1, 1, 1, K); } });
   const people = SHIRTS.map(([c, C]) => { const pal = { h: '#5a3b2a', s: '#f0c39a', c, C, p: '#5c6788', b: '#4a3328' }, o: Record<string, Sprite> = {};
     for (let k = 0; k < 3; k++) { o['d' + k] = text(mk, legs(FRONT, k, false), pal); o['u' + k] = text(mk, legs(BACK, k, false), pal); o['r' + k] = text(mk, legs(SIDE, k % 2, true), pal); } return o; });

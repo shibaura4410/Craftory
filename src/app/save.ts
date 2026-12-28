@@ -17,7 +17,7 @@ export interface Store {
 const BACKUPS = 10, BACKUP_MS = 5 * 60 * 1000;
 // 世界に新しい種類の物が増えた時は、置き場所を分ける。前の版のセーブは書きかえずに残し、読む時に移しかえる。
 // 控えの名前の '2:' は2つ目の置き場所、'1:' は最初の置き場所を表す
-const NOW = '3.', OLDS: [string, string][] = [['2:', '2.'], ['1:', '']];
+const NOW = '4.', OLDS: [string, string][] = [['3:', '3.'], ['2:', '2.'], ['1:', '']];
 export class LocalStore implements Store {
   private k(id: string, slot: string) { const o = OLDS.find(q => slot.startsWith(q[0])); return `${NS}.w.${id}.${o ? o[1] + slot.slice(2) : NOW + slot}`; }
   // 画面を閉じる瞬間にも間に合うように、待たずに書く
@@ -57,5 +57,7 @@ export const prefs = {
   note(f: SaveFile) { set('worlds', JSON.stringify([{ id: f.id, at: f.at, play: f.world.play, shared: !!f.shared }, ...prefs.worlds().filter(w => w.id !== f.id)].slice(0, 12))); },
   // 音の大きさ。0から100
   get vol(): Vol { const v = { se: 60, env: 60, bgm: 60 }; try { const o = JSON.parse(get('vol') || '{}'); for (const k of ['se', 'env', 'bgm'] as const) if (typeof o[k] === 'number' && o[k] >= 0 && o[k] <= 100) v[k] = o[k]; } catch { /* 初めの大きさ */ } return v; }, set vol(v: Vol) { set('vol', JSON.stringify(v)); },
+  // 一度だけ見せる案内を、もう見たか
+  seen(k: string) { return get('seen.' + k) === '1'; }, see(k: string) { set('seen.' + k, '1'); },
   get zoom() { return +(get('zoom') || 0); }, set zoom(v: number) { set('zoom', String(v)); },
 };

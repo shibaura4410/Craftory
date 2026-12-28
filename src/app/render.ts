@@ -1,5 +1,5 @@
 // 世界を描く。計算はしない
-import { BUILDS, defOf, Item, LINE, MELTS, O, ORE, T } from '../core/data';
+import { BELTS, BUILDS, defOf, Item, LINE, MELTS, O, ORE, T } from '../core/data';
 import { at, H, hash, inMap, W } from '../core/map';
 import { DX, DY, itemOf, Machine, Sim, total } from '../core/sim';
 import { Art, CHUNK, groundArt, Mk, Sprite } from './art';
@@ -72,14 +72,7 @@ export class Renderer {
   machine(s: Scene, m: Machine, X: (n: number) => number, Y: (n: number) => number, S: number, put: (sp: Sprite, x: number, y: number) => void, bf: number, spin: number, over: (() => void)[]) {
     const { g, art } = this, { sim } = s, k = S / 16, d = defOf(m), lv = (m.lv || 1) > 1 ? '@' + m.lv : '', px = X(m.x), py = Y(m.y), pw = sim.net.get(m.id) || 0;
     if (d.kind === 'bridge') { put(art.s.bridge, px, py); return; }
-    if (d.kind === 'belt') {
-      const back = (m.d + 2) % 4, feeds = (dir: number) => { const n = sim.machineAt(m.x + DX[dir], m.y + DY[dir]); return !!n && n.b === 'belt' && (n.d + 2) % 4 === dir; };
-      let bend = 0; if (!feeds(back)) { const l = (m.d + 3) % 4, r = (m.d + 1) % 4; if (feeds(l) !== feeds(r)) bend = feeds(l) ? 1 : 2; }
-      g.save(); g.translate(px + S / 2, py + S / 2); g.rotate(((m.d - 1) * Math.PI) / 2); if (bend === 2) g.scale(1, -1);
-      g.drawImage(art.s[(bend ? 'bend' : 'belt') + (lv ? Math.floor(s.time * 8 * m.lv!) % 4 : bf) + lv].c, -S / 2, -S / 2, S, S); g.restore();
-      if (m.it) { const it = m.it as Item, t = Math.min(1, (Math.min(m.p!, d.time!) + (m.p! < d.time! ? s.alpha : 0)) / d.time!); over.unshift(() => { const f = m.f!, a = t < .5 ? f : m.d, q = t < .5 ? .5 - t : t - .5; put(art.icons[it], X(m.x + .5 + DX[a] * q) - 6 * k, Y(m.y + .5 + DY[a] * q) - 7 * k); }); }
-      return;
-    }
+    if (BELTS.has(m.b)) { this.belt(s, m, X, Y, S, bf, over); return; }
     if (d.kind === 'shaft') { let mask = 0; for (let a = 0; a < 4; a++) { const n = sim.machineAt(m.x + DX[a], m.y + DY[a]); if (n && sim.isPower(n)) mask |= 1 << a; } put(art.s[`shaft${mask}_${pw && sim.netInfo.get(m.id)!.have ? spin & 1 : 0}`], px, py); return; }
     if (d.kind === 'pipe' || d.kind === 'rail') {
       let mask = 0; for (let a = 0; a < 4; a++) { const n = sim.machineAt(m.x + DX[a], m.y + DY[a]); if (n && (n.b === m.b || (d.kind === 'rail' ? n.b === 'station' : BUILDS[n.b].kind === 'steam'))) mask |= 1 << a; }
@@ -113,6 +106,20 @@ export class Renderer {
     if (steam && !m.on) need = m.in!.coal || m.p ? 'pipe' : 'coal';
     if (need) over.push(() => { const bx = px + (d.w * S) / 2 - 9 * k, by = top - 15 * k + Math.round(Math.sin(s.time * 4)) * k; g.fillStyle = '#2b2433'; g.fillRect(bx + k, by, 16 * k, 17 * k); g.fillRect(bx, by + k, 18 * k, 15 * k); g.fillRect(bx + 7 * k, by + 17 * k, 4 * k, 2 * k); g.fillStyle = need === 'power' || steam || total(m.out) < d.capOut! && need !== 'brick' ? '#ffd9c9' : '#fff7df'; g.fillRect(bx + k, by + k, 16 * k, 15 * k); put(art.icons[need], bx + 3 * k, by + 2 * k); });
   }
+  // ベルトの仲間。向きのある物は、右向きの絵を回して描く
+  belt(s: Scene, m: Machine, X: (n: number) => number, Y: (n: number) => number, S: number, bf: number, over: (() => void)[]) {
+    const { g, art } = this, { sim } = s, k = S / 16, d = defOf(m), lv = (m.lv || 1) > 1 ? '@' + m.lv : '', px = X(m.x), py = Y(m.y), fr = lv ? Math.floor(s.time * 8 * m.lv!) % 4 : bf;
+    const turn = (n: string, a: number, flip = false, x = -8, y = -8) => { const sp = art.s[n]; g.save(); g.translate(px + S / 2, py + S / 2); g.rotate((a * Math.PI) / 2); if (flip) g.scale(1, -1); g.drawImage(sp.c, x * k, y * k, sp.w * k, sp.h * k); g.restore(); };
+    const flat = m.b === 'belt' || m.b === 'under', out = m.b === 'under' && m.r === 'out';
+    if (m.b === 'belt') {
+      const back = (m.d + 2) % 4, feeds = (dir: number) => { const n = sim.machineAt(m.x + DX[dir], m.y + DY[dir]); return !!n && (n.b === 'outlet' ? n.r !== '' : n.b === 'under' && n.r === 'out' ? n.d === (dir + 2) % 4 : sim.flows(n, m, (dir + 2) % 4)); };
+      const l = feeds((m.d + 3) % 4), r = feeds((m.d + 1) % 4), bend = !feeds(back) && l !== r;
+      if (bend) turn('bend' + fr + lv, m.d - 1, r); else { turn('belt' + fr + lv, m.d - 1); if (l) turn('join' + lv, m.d - 1); if (r) turn('join' + lv, m.d - 1, true); }
+    } else if (m.b === 'under') turn(out ? 'belt' + fr + lv : 'under' + lv, m.d - 1); else { const sp = art.s[m.b + lv]; g.drawImage(sp.c, px, py, S, S); }
+    if (m.it) { const it = m.it as Item, t = Math.min(1, (Math.min(m.p!, d.time!) + (m.p! < d.time! ? s.alpha : 0)) / d.time!), f = m.f ?? (m.d + 2) % 4, to = flat ? m.d : t < .5 ? -1 : sim.aim(m); over.unshift(() => { const a = t < .5 ? f : to, q = a < 0 || (m.b === 'outlet' && t < .5) ? 0 : t < .5 ? .5 - t : t - .5; g.drawImage(art.icons[it].c, Math.round(px + (8 - 6 + (a < 0 ? 0 : DX[a]) * q * 16) * k), Math.round(py + (8 - 7 + (a < 0 ? 0 : DY[a]) * q * 16) * k), 12 * k, 12 * k); }); }
+    if (m.b === 'under') over.push(() => { turn((out ? 'hoodout' : 'hoodin') + lv, m.d - 1); if (!sim.tun.has(m.id)) this.label('!', px + S / 2, py - k, k, '#ff8d7d'); });
+    if (m.b === 'sort' || m.b === 'outlet') { const ic = m.r && art.icons[m.r]; if (!ic) over.push(() => this.label('?', px + S / 2, py + 11 * k, k, '#ffd75e')); else if (m.b === 'sort' || !m.it) g.drawImage(ic.c, px + 3 * k, py + 3 * k, 10 * k, 10 * k); if (m.b === 'sort' && ic) over.push(() => { g.fillStyle = '#2b2433'; g.fillRect(px + 9 * k, py - 3 * k, 9 * k, 9 * k); g.fillStyle = '#fff7df'; g.fillRect(px + 10 * k, py - 2 * k, 7 * k, 7 * k); g.drawImage(ic.c, px + 10 * k, py - 2 * k, 7 * k, 7 * k); }); }
+  }
   // 機関車と貨車。線路の道の上の、今の位置に描く。友だちの画面でも同じ位置になる
   train(s: Scene, m: Machine, X: (n: number) => number, Y: (n: number) => number, k: number, put: (sp: Sprite, x: number, y: number) => void) {
     const l = s.sim.lines.get(m.id); if (!l || m.r !== 'load') return; const { art } = this, d = defOf(m), n = l.path.length, long = n * 10, run = Math.min(long, m.p! + (m.p! < long && m.s ? s.alpha * d.speed! : 0)), back = m.s === 2, pos = m.s === 0 ? 0 : back ? long - run : run;
@@ -135,7 +142,9 @@ export class Renderer {
     const want = d.on === 'rock' ? T.rock : d.on === 'clay' ? T.clay : d.on === 'water' ? T.water : d.on === 'ore' ? 99 : -1;
     if (want >= 0) { const a = .16 + .1 * Math.sin(time * 4); for (let y = Math.max(0, Math.floor(-oy / S)); y < Math.min(H, (v.h - oy) / S); y++) for (let x = Math.max(0, Math.floor(-ox / S)); x < Math.min(W, (v.w - ox) / S); x++) if (inMap(x, y) && (want === 99 ? !!ORE[s.sim.map.terr[at(x, y)]] : s.sim.map.terr[at(x, y)] === want) && !s.sim.grid[at(x, y)]) cell(x, y, `rgba(255,240,150,${a})`); }
     if (LINE.has(h.b)) {
-      for (const [x, y, dir] of h.path || []) { const bad = h.bad!.has(at(x, y)); g.globalAlpha = .8; if (h.b === 'belt') { g.save(); g.translate(ox + (x + .5) * S, oy + (y + .5) * S); g.rotate(((dir - 1) * Math.PI) / 2); g.drawImage(art.s['belt' + (Math.floor(time * 8) % 4)].c, -S / 2, -S / 2, S, S); g.restore(); } else if (h.b === 'bridge') g.drawImage(art.s.bridge.c, ox + x * S, oy + y * S, S, S); else if (h.b === 'rail' || h.b === 'pipe') { const on = new Set(h.path!.map(p => at(p[0], p[1]))); let m = 0; for (let a = 0; a < 4; a++) { const nx = x + DX[a], ny = y + DY[a], n = s.sim.machineAt(nx, ny); if (on.has(at(nx, ny)) || (n && (n.b === h.b || (h.b === 'rail' ? n.b === 'station' : BUILDS[n.b].kind === 'steam')))) m |= 1 << a; } g.drawImage(art.s[h.b + m].c, ox + x * S, oy + y * S, S, S); } else { const on = new Set(h.path!.map(p => at(p[0], p[1]))); let m = 0; for (let a = 0; a < 4; a++) { const nx = x + DX[a], ny = y + DY[a], n = s.sim.machineAt(nx, ny); if (on.has(at(nx, ny)) || (n && s.sim.isPower(n))) m |= 1 << a; } g.drawImage(art.s[`shaft${m}_0`].c, ox + x * S, oy + y * S, S, S); } g.globalAlpha = 1; cell(x, y, bad ? 'rgba(230,60,50,.5)' : 'rgba(120,220,120,.28)'); }
+      // 地下を通る所は、点線で見せる
+      if (h.b === 'belt' || h.b === 'under') { const p = h.path || []; for (let i = 0; i + 1 < p.length; i++) if (p[i][2] >> 2 === 1) { const [x, y] = p[i], [a, b] = p[i + 1], n = Math.abs(a - x) + Math.abs(b - y); for (let q = 1; q < n; q++) { const cx = x + (Math.sign(a - x) * q), cy = y + (Math.sign(b - y) * q); cell(cx, cy, 'rgba(255,215,94,.22)'); g.fillStyle = '#ffd75e'; g.fillRect(ox + (cx + .5) * S - 3 * k, oy + (cy + .5) * S - 3 * k, 6 * k, 6 * k); g.fillStyle = '#2b2433'; g.fillRect(ox + (cx + .5) * S - k, oy + (cy + .5) * S - k, 2 * k, 2 * k); } } }
+      for (const [x, y, dir] of h.path || []) { const bad = h.bad!.has(at(x, y)); g.globalAlpha = .8; if (h.b === 'belt' || h.b === 'under') { const op = dir >> 2, lay = (n: string) => g.drawImage(art.s[n].c, -S / 2, -S / 2, S, S); g.save(); g.translate(ox + (x + .5) * S, oy + (y + .5) * S); if (op !== 4) g.rotate((((dir & 3) - 1) * Math.PI) / 2); if (op === 4) lay('split'); else if (op === 1) { lay('under'); lay('hoodin'); } else { lay('belt' + (Math.floor(time * 8) % 4)); if (op === 2) lay('hoodout'); } g.restore(); } else if (h.b === 'bridge') g.drawImage(art.s.bridge.c, ox + x * S, oy + y * S, S, S); else if (h.b === 'rail' || h.b === 'pipe') { const on = new Set(h.path!.map(p => at(p[0], p[1]))); let m = 0; for (let a = 0; a < 4; a++) { const nx = x + DX[a], ny = y + DY[a], n = s.sim.machineAt(nx, ny); if (on.has(at(nx, ny)) || (n && (n.b === h.b || (h.b === 'rail' ? n.b === 'station' : BUILDS[n.b].kind === 'steam')))) m |= 1 << a; } g.drawImage(art.s[h.b + m].c, ox + x * S, oy + y * S, S, S); } else { const on = new Set(h.path!.map(p => at(p[0], p[1]))); let m = 0; for (let a = 0; a < 4; a++) { const nx = x + DX[a], ny = y + DY[a], n = s.sim.machineAt(nx, ny); if (on.has(at(nx, ny)) || (n && s.sim.isPower(n))) m |= 1 << a; } g.drawImage(art.s[`shaft${m}_0`].c, ox + x * S, oy + y * S, S, S); } g.globalAlpha = 1; cell(x, y, bad ? 'rgba(230,60,50,.5)' : 'rgba(120,220,120,.28)'); }
       return;
     }
     if (h.x < 0) return;
